@@ -27,6 +27,27 @@ pub struct CustomCommand {
 /// `{file}` in `command` is replaced with the shell-quoted path (also in `$DUOPANE_FILE`).
 /// `output` is "text" (the command prints text; `syntax` picks code colouring, e.g. "md")
 /// or "image" (the command prints a PNG/JPEG picture).
+/// A colour for files of your own choosing, e.g. `{ "extensions": "blend fbx",
+/// "color": "#ff8800" }`. Extensions are separated by spaces or commas; a whole
+/// name ("Makefile") works too. These win over the built-in kinds.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct FileTypeColor {
+    pub extensions: String,
+    pub color: String,
+}
+
+impl FileTypeColor {
+    /// The extensions, lower case, without leading dots.
+    pub fn extension_list(&self) -> Vec<String> {
+        self.extensions
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .map(|e| e.trim_start_matches('.').to_lowercase())
+            .filter(|e| !e.is_empty())
+            .collect()
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ListerPlugin {
     pub name: String,
@@ -79,6 +100,8 @@ pub struct Settings {
     pub striped_rows: bool,
     /// Colour files by kind (pictures, music, archives…).
     pub color_file_types: bool,
+    /// Your own file types and their colours (see `FileTypeColor`).
+    pub file_type_colors: Vec<FileTypeColor>,
     /// How different striped rows look, in percent of the text colour laid over
     /// the background. None: the colour scheme's own (6 dark, 8 light).
     pub stripe_percent: Option<f32>,
@@ -162,6 +185,7 @@ impl Default for Settings {
             lister_wrap: false,
             striped_rows: true,
             color_file_types: true,
+            file_type_colors: Vec::new(),
             stripe_percent: None,
             show_key_bar: true,
             show_dotdot: true,

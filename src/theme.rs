@@ -11,6 +11,7 @@
 use crate::settings::Settings;
 use eframe::egui::{self, Color32, FontFamily, FontId, TextStyle};
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Copy, Debug)]
@@ -92,6 +93,17 @@ const FILE_COLORS: &[(&str, [u32; 8])] = &[
     ("High Contrast", [0xff80c0, 0xc383f1, 0x00ff80, 0xe0e0a0, 0xff6060, 0x84fc79, 0xff9000, 0x80878e]),
 ];
 
+/// The colour for a file's name: your own file types first, then its kind
+/// (None: not coloured).
+pub fn name_color(name: &str, executable: bool) -> Option<Color32> {
+    c().files?;
+    let lower = name.to_lowercase();
+    let own = OWN_TYPES.with(|t| {
+        t.borrow().iter().find(|(exts, _)| exts.iter().any(|e| lower == *e || lower.ends_with(&format!(".{e}")))).map(|x| x.1)
+    });
+    own.or_else(|| crate::filetypes::category(name, executable).and_then(file_color))
+}
+
 /// The colour for a kind of file, if files are coloured by kind.
 pub fn file_color(cat: crate::filetypes::Category) -> Option<Color32> {
     let i = crate::filetypes::Category::ALL.iter().position(|c| *c == cat)?;
@@ -99,6 +111,8 @@ pub fn file_color(cat: crate::filetypes::Category) -> Option<Color32> {
 }
 
 thread_local! {
+    /// Your own file types: their extensions and colour (from the settings).
+    static OWN_TYPES: std::cell::RefCell<Vec<(Vec<String>, Color32)>> = const { std::cell::RefCell::new(Vec::new()) };
     static CURRENT: Cell<Theme> = const { Cell::new(SCHEMES[0].1) };
 }
 
@@ -192,6 +206,9 @@ pub fn apply(ctx: &egui::Context, s: &Settings) {
     });
     th.cursor_text = s.custom_colors.get("cursor_text").and_then(|v| parse_hex(v)).or_else(|| (contrast(th.text, th.cursor) < 3.0).then_some(th.bg));
     th.cursor_frame = s.cursor_frame;
+    OWN_TYPES.with(|t| {
+        *t.borrow_mut() = s.file_type_colors.iter().filter_map(|f| Some((f.extension_list(), parse_hex(&f.color)?))).filter(|(e, _)| !e.is_empty()).collect();
+    });
     th.stripe = s.striped_rows.then(|| {
         s.custom_colors
             .get("stripe")
@@ -264,9 +281,7 @@ pub(crate) fn apply_fonts(ctx: &egui::Context, ui_font: FontChoice, mono_font: F
         if name.is_empty() {
             continue;
         }
-        if let Some((bytes, index)) = load_family(name, weight) {
-            let mut fd = egui::FontData::from_owned(bytes);
-            fd.index = index;
+        if let Some(fd) = load_family(name, weight) {
             fonts.font_data.insert(slot.into(), Arc::new(fd));
             fonts.families.entry(family).or_default().insert(0, slot.into());
         }
@@ -326,16 +341,38 @@ pub fn font_families(mono_only: bool) -> &'static [String] {
 
 /// The weights (100–900) installed for a font family, upright normal-width faces
 /// only, lightest first. A variable font shows as one weight: egui can't pick others from it.
+/// A variable font offers every hundred within its weight axis.
 pub fn font_weights(name: &str) -> Vec<u16> {
-    let mut v: Vec<u16> = db()
-        .faces()
-        .filter(|f| f.style == fontdb::Style::Normal && f.stretch == fontdb::Stretch::Normal)
-        .filter(|f| f.families.iter().any(|(n, _)| n == name))
-        .map(|f| f.weight.0)
-        .collect();
+    // Asked every frame while Appearance is open, and reading a font isn't free.
+    static CACHE: OnceLock<std::sync::Mutex<HashMap<String, Vec<u16>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(v) = cache.lock().unwrap().get(name) {
+        return v.clone();
+    }
+    let mut v: Vec<u16> = Vec::new();
+    for f in db().faces() {
+        if f.style != fontdb::Style::Normal || f.stretch != fontdb::Stretch::Normal || !f.families.iter().any(|(n, _)| n == name) {
+            continue;
+        }
+        match weight_axis(f.id) {
+            Some((lo, hi)) => v.extend((1..=9).map(|w| w * 100).filter(|w| (lo..=hi).contains(&f32::from(*w)))),
+            None => v.push(f.weight.0),
+        }
+    }
     v.sort_unstable();
     v.dedup();
+    cache.lock().unwrap().insert(name.to_string(), v.clone());
     v
+}
+
+/// The lowest and highest weight of a variable font, or None for a fixed one.
+fn weight_axis(id: fontdb::ID) -> Option<(f32, f32)> {
+    use skrifa::MetadataProvider;
+    db().with_face_data(id, |data, index| {
+        let font = skrifa::FontRef::from_index(data, index).ok()?;
+        let axis = font.axes().iter().find(|a| a.tag() == skrifa::Tag::new(b"wght"))?;
+        Some((axis.min_value(), axis.max_value()))
+    })?
 }
 
 /// "Bold" for 700, and so on.
@@ -391,9 +428,7 @@ fn fallback_fonts() -> &'static [(String, Arc<egui::FontData>)] {
             if out.iter().any(|(s, _)| *s == slot) {
                 continue;
             }
-            if let Some((bytes, index)) = load_family(name, 400) {
-                let mut fd = egui::FontData::from_owned(bytes);
-                fd.index = index;
+            if let Some(fd) = load_family(name, 400) {
                 out.push((slot, Arc::new(fd)));
             }
         }
@@ -405,11 +440,20 @@ fn has_family(name: &str) -> bool {
     db().faces().any(|f| f.families.iter().any(|(n, _)| n == name))
 }
 
-fn load_family(name: &str, weight: u16) -> Option<(Vec<u8>, u32)> {
+/// For a variable font, the weight is set on its axis instead (in the font data's tweak).
+fn load_family(name: &str, weight: u16) -> Option<egui::FontData> {
     let families = [fontdb::Family::Name(name)];
     let q = fontdb::Query { families: &families, weight: fontdb::Weight(weight), ..Default::default() };
     let id = db().query(&q)?;
-    db().with_face_data(id, |data, index| (data.to_vec(), index))
+    let mut fd = db().with_face_data(id, |data, index| {
+        let mut fd = egui::FontData::from_owned(data.to_vec());
+        fd.index = index;
+        fd
+    })?;
+    if let Some((lo, hi)) = weight_axis(id) {
+        fd.tweak.coords = egui::epaint::text::VariationCoords::new([("wght", f32::from(weight).clamp(lo, hi))]);
+    }
+    Some(fd)
 }
 
 #[cfg(test)]
@@ -428,5 +472,49 @@ mod tests {
             let id = FontId::new(14.0, family);
             assert!(ctx.fonts_mut(|f| f.has_glyphs(&id, "日本語のファイル 한글")));
         }
+    }
+
+    #[test]
+    fn variable_fonts_have_weights() {
+        // Any installed font with a weight axis will do; a bare CI machine may have none.
+        let Some(name) = db().faces().find(|f| weight_axis(f.id).is_some_and(|(lo, hi)| lo <= 400.0 && hi >= 700.0)).and_then(|f| f.families.first()).map(|(n, _)| n.clone()) else {
+            return;
+        };
+        let weights = font_weights(&name);
+        assert!(weights.contains(&400) && weights.contains(&700), "{name}: {weights:?}");
+        let width = |weight| {
+            let ctx = egui::Context::default();
+            apply_fonts(&ctx, (&name, weight), ("", 400));
+            ctx.run_pass(Default::default(), |_| {}).drop_without_applying_deltas();
+            ctx.fonts_mut(|f| f.layout_no_wrap("Wide and heavy".into(), FontId::proportional(20.0), Color32::WHITE).size().x)
+        };
+        assert_ne!(width(400), width(700), "{name}: bold should be drawn differently");
+    }
+
+    #[test]
+    fn own_file_types() {
+        use crate::settings::{FileTypeColor, Settings};
+        let ctx = egui::Context::default();
+        let mut s = Settings {
+            file_type_colors: vec![
+                FileTypeColor { extensions: ".blend, FBX".into(), color: "#123456".into() },
+                FileTypeColor { extensions: "tar.zst Makefile png".into(), color: "#abcdef".into() },
+                FileTypeColor { extensions: "".into(), color: "#ffffff".into() },
+            ],
+            ..Settings::default()
+        };
+        apply(&ctx, &s);
+        let own = |n| name_color(n, false);
+        assert_eq!(own("scene.BLEND"), Some(hex(0x123456)));
+        assert_eq!(own("model.fbx"), Some(hex(0x123456)));
+        assert_eq!(own("backup.tar.zst"), Some(hex(0xabcdef)));
+        assert_eq!(own("Makefile"), Some(hex(0xabcdef)));
+        // Your own types win over the built-in kinds; the rest keep theirs.
+        assert_eq!(own("photo.png"), Some(hex(0xabcdef)));
+        assert_eq!(own("photo.jpg"), file_color(crate::filetypes::Category::Picture));
+        assert_eq!(own("data.xyz"), None);
+        s.color_file_types = false;
+        apply(&ctx, &s);
+        assert_eq!(own("scene.blend"), None, "colouring turned off");
     }
 }

@@ -301,7 +301,7 @@ impl SearchDialog {
                 let color = if h.is_dir {
                     th.folder
                 } else {
-                    crate::filetypes::category(&name, false).and_then(theme::file_color).unwrap_or(th.text)
+                    theme::name_color(&name, false).unwrap_or(th.text)
                 };
                 let on = i == self.selected;
                 let color = if on { theme::on_bar(color) } else { color };

@@ -94,12 +94,14 @@ and permissions (Alt+Enter), secondary sort (Ctrl+click a column), bookmarks
 ## Settings
 
 `~/.config/duopane/settings.json`, opened with Ctrl+,. Appearance (F12) covers
-the colour scheme, accent colour, fonts, text size, striped rows, language and
-name sorting. Everything else is in the file:
+the colour scheme, accent and cursor colours, colours for kinds of file and your
+own file types, fonts, text size, striped rows, language and name sorting.
+Everything else is in the file:
 
 ```json
 "key_bindings": { "copy": ["F5", "Ctrl+Shift+V"] },
 "custom_colors": { "folder": "#ffcc00" },
+"file_type_colors": [{ "extensions": "blend fbx", "color": "#ff8800" }],
 "editor": "nvim",
 "terminal": "foot",
 "custom_commands": [

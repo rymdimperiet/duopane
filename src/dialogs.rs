@@ -509,8 +509,7 @@ impl App {
                                     let th = theme::c();
                                     let mut col = if key == "accent" { th.accent } else { th.cursor };
                                     if ui.color_edit_button_srgba(&mut col).changed() {
-                                        let hex = format!("#{:02x}{:02x}{:02x}", col.r(), col.g(), col.b());
-                                        self.settings.custom_colors.insert(key.into(), hex);
+                                        self.settings.custom_colors.insert(key.into(), hex_of(col));
                                         changed = true;
                                     }
                                     if self.settings.custom_colors.contains_key(key) && ui.small_button(tr!("look-default")).clicked() {
@@ -566,21 +565,6 @@ impl App {
                                         changed = true;
                                     }
                                 });
-                            });
-                            ui.end_row();
-
-                            ui.label(tr!("look-files"));
-                            ui.vertical(|ui| {
-                                changed |= ui.checkbox(&mut self.settings.color_file_types, tr!("look-color-kinds")).changed();
-                                if self.settings.color_file_types {
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 10.0;
-                                        for (cat, label) in crate::filetypes::Category::ALL.into_iter().zip(FILE_KIND_NAMES) {
-                                            let col = theme::file_color(cat).unwrap_or(theme::c().text);
-                                            ui.label(egui::RichText::new(tr(label)).color(col)).on_hover_text(tr!("look-kind-tip", key = cat.key()));
-                                        }
-                                    });
-                                }
                             });
                             ui.end_row();
 
@@ -651,37 +635,12 @@ impl App {
                                 self.dirty = true;
                             }
                             ui.end_row();
+                            ui.label(tr!("look-files"));
+                            changed |= ui.checkbox(&mut self.settings.color_file_types, tr!("look-color-kinds")).changed();
+                            ui.end_row();
                         });
                         ui.add_space(10.0);
-                        // A small preview of the colours.
-                        let th = theme::c();
-                        let kind = |c| theme::file_color(c).unwrap_or(th.text);
-                        use crate::filetypes::Category;
-                        let rows: [(&str, Color32, Option<Color32>); 6] = [
-                            ("🗀  Documents", th.folder, None),
-                            ("🗋  notes.txt", theme::on_bar(th.text), Some(th.cursor)),
-                            ("🗋  photo.jpg", th.selected, None),
-                            ("🗋  Night Train.flac", kind(Category::Music), None),
-                            ("🗋  backup.zip", kind(Category::Archive), None),
-                            ("🗋  link ↗", th.symlink, None),
-                        ];
-                        let row_h = theme::row_height(self.settings.font_size);
-                    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 8.0 + rows.len() as f32 * row_h), Sense::hover());
-                        let p = ui.painter_at(rect);
-                        p.rect_filled(rect, 0.0, th.pane);
-                        let font = FontId::proportional(self.settings.font_size);
-                        for (i, (t, c, bg)) in rows.iter().enumerate() {
-                            let r = egui::Rect::from_min_size(rect.min + egui::vec2(4.0, 4.0 + i as f32 * row_h), egui::vec2(rect.width() - 8.0, row_h));
-                            if let Some(stripe) = th.stripe.filter(|_| i % 2 == 1) {
-                                p.rect_filled(r, 0.0, stripe);
-                            }
-                            if let Some(bg) = bg {
-                                p.rect_filled(r, 0.0, *bg);
-                            }
-                            p.text(pos2(r.left() + 8.0, r.center().y), Align2::LEFT_CENTER, *t, font.clone(), *c);
-                        }
-                        ui.add_space(8.0);
-                        ui.label(egui::RichText::new(tr!("look-custom-colors")).color(th.dim).small());
+                        changed |= file_colors(ui, &mut self.settings);
                     });
                     ui.add_space(6.0);
                     if ui.button(tr!("close")).clicked() {
@@ -1263,7 +1222,115 @@ fn row_menu_ui(ctx: &egui::Context, at: egui::Pos2, selected: &mut usize, items:
     (outside || chosen.is_some(), chosen)
 }
 
+/// A colour as the settings file writes it: "#rrggbb".
+fn hex_of(c: Color32) -> String {
+    format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
+}
+
 /// The kinds of file as named in Appearance, in `Category::ALL` order.
+/// A made-up file of each kind, for the colour list in Appearance.
+const KIND_SAMPLES: [&str; 8] = ["photo.jpg", "Boat trip.mp4", "Night Train.flac", "report.pdf", "backup.zip", "main.rs", "Duopane.AppImage", "notes.txt~"];
+
+/// The colour list in Appearance: made-up files in their colours, each with a
+/// colour button, then the user's own file types. Returns true when something changed.
+fn file_colors(ui: &mut egui::Ui, s: &mut crate::settings::Settings) -> bool {
+    use crate::filetypes::Category;
+    use egui::{Align, Layout, RichText};
+    let th = theme::c();
+    let kinds = s.color_file_types;
+    let font = FontId::proportional(s.font_size);
+    let row_h = theme::row_height(s.font_size);
+    let mut changed = false;
+    // Name, colour, and the custom_colors key and tooltip for its colour button.
+    let mut rows: Vec<(String, Color32, Option<&str>, String)> = vec![
+        (format!("🗀  {}", tr!("look-folder")), th.folder, Some("folder"), tr!("look-folders")),
+    ];
+    for ((cat, name), label) in Category::ALL.into_iter().zip(KIND_SAMPLES).zip(FILE_KIND_NAMES) {
+        rows.push((format!("🗋  {name}"), theme::file_color(cat).unwrap_or(th.text), kinds.then_some(cat.key()), tr(label)));
+    }
+    rows.push(("🗋  link ↗".into(), th.symlink, Some("symlink"), tr!("look-links")));
+
+    let focus_new = egui::Id::unique("focus_new_file_type");
+    let mut remove = None;
+    egui::Frame::new().fill(th.pane).inner_margin(4.0).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for (i, (name, col, key, tip)) in rows.iter().enumerate() {
+            let mut row = preview_row(ui, i, row_h);
+            row.label(RichText::new(name).font(font.clone()).color(*col));
+            if let Some(key) = key {
+                row.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let mut c = *col;
+                    if ui.color_edit_button_srgba(&mut c).on_hover_text(tip).changed() {
+                        s.custom_colors.insert(key.to_string(), hex_of(c));
+                        changed = true;
+                    }
+                });
+            }
+        }
+        if !kinds {
+            return;
+        }
+        let last = s.file_type_colors.len().saturating_sub(1);
+        for (j, f) in s.file_type_colors.iter_mut().enumerate() {
+            let mut row = preview_row(ui, rows.len() + j, row_h);
+            let mut col = theme::parse_hex(&f.color).unwrap_or(th.text);
+            row.label(RichText::new("🗋 ").font(font.clone()).color(col));
+            row.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.small_button("×").on_hover_text(tr!("look-type-remove")).clicked() {
+                    remove = Some(j);
+                }
+                if ui.color_edit_button_srgba(&mut col).changed() {
+                    f.color = hex_of(col);
+                    changed = true;
+                }
+                let edit = egui::TextEdit::singleline(&mut f.extensions)
+                    .hint_text(tr!("look-type-hint"))
+                    .frame(egui::Frame::NONE)
+                    .font(font.clone())
+                    .text_color(col)
+                    .desired_width(ui.available_width());
+                let r = ui.add(edit);
+                changed |= r.changed();
+                // A row just added gets the keyboard, ready for the extensions.
+                if j == last && ui.data_mut(|d| d.remove_temp::<bool>(focus_new)).is_some() {
+                    r.request_focus();
+                }
+            });
+        }
+    });
+    if let Some(j) = remove {
+        s.file_type_colors.remove(j);
+        changed = true;
+    }
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        if kinds && ui.small_button(tr!("look-add-type")).clicked() {
+            let color = hex_of(th.accent);
+            s.file_type_colors.push(crate::settings::FileTypeColor { extensions: String::new(), color });
+            ui.data_mut(|d| d.insert_temp(focus_new, true));
+            changed = true;
+        }
+        let keys = || ["folder", "symlink"].into_iter().chain(Category::ALL.iter().map(|c| c.key()));
+        if keys().any(|k| s.custom_colors.contains_key(k)) && ui.small_button(tr!("look-default")).clicked() {
+            for k in keys() {
+                s.custom_colors.remove(k);
+            }
+            changed = true;
+        }
+    });
+    changed
+}
+
+/// One row of the colour list: its stripe painted, and a place for its contents.
+fn preview_row(ui: &mut egui::Ui, i: usize, h: f32) -> egui::Ui {
+    let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), h), Sense::hover());
+    if let Some(c) = theme::c().stripe.filter(|_| i % 2 == 1) {
+        ui.painter().rect_filled(r, 0.0, c);
+    }
+    let inner = r.shrink2(egui::vec2(8.0, 0.0));
+    ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Center)))
+}
+
 const FILE_KIND_NAMES: [&str; 8] = ["kind-pictures", "kind-video", "kind-music", "kind-documents", "kind-archives", "kind-code", "kind-programs", "kind-temporary"];
 
 /// Where the source lives (shown as a link in the About box).

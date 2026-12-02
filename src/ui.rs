@@ -669,7 +669,7 @@ fn row_ui(
     } else if r.hovered() {
         painter.rect_filled(bg, 0.0, theme::c().text.gamma_multiply(0.05));
     }
-    let kind = || crate::filetypes::category(&e.name, e.executable).and_then(theme::file_color);
+    let kind = || theme::name_color(&e.name, e.executable);
     let color = if selected {
         theme::c().selected
     } else if e.is_dir {

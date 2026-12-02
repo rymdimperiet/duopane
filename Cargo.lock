@@ -972,6 +972,7 @@ dependencies = [
  "rodio",
  "serde",
  "serde_json",
+ "skrifa",
  "syntect",
  "tar",
  "trash",
