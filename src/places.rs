@@ -25,13 +25,13 @@ pub enum Section {
 }
 
 impl Section {
-    fn title(self) -> &'static str {
+    fn title(self) -> String {
         match self {
-            Section::Places => "Places",
-            Section::Bookmarks => "Bookmarks",
-            Section::Drives => "Drives",
-            Section::NotMounted => "Not mounted",
-            Section::Network => "Network",
+            Section::Places => tr!("places-places"),
+            Section::Bookmarks => tr!("places-bookmarks"),
+            Section::Drives => tr!("places-drives"),
+            Section::NotMounted => tr!("places-not-mounted"),
+            Section::Network => tr!("places-network"),
         }
     }
 }
@@ -196,7 +196,7 @@ fn drives(mounts: &[Mount], home: &Path, uid: Option<u32>) -> Vec<Place> {
             "fuseblk" => String::new(),
             t => t.trim_start_matches("fuse.").to_string(),
         };
-        let detail = if kind.is_empty() { tilde(&m.point) } else { format!("{}  ·  {kind}", tilde(&m.point)) };
+        let detail = if kind.is_empty() { tilde(&m.point) } else { format!("{}, {kind}", tilde(&m.point)) };
         let mine = uid.is_some_and(|u| m.options.split(',').any(|o| o == format!("user_id={u}")));
         let removable_place = m.point.starts_with("/run/media") || is_gvfs(&m.point);
         out.push(Place {
@@ -255,16 +255,16 @@ fn parse_lsblk(json: &str) -> Devices {
         if mounted || !wanted || !(kind == "part" || kind == "disk" || kind == "rom") {
             continue;
         }
-        let name = label.unwrap_or_else(|| format!("{} drive", human_size(size)));
+        let name = label.unwrap_or_else(|| tr!("places-drive-of", size = human_size(size)));
         let mut detail = vec![];
         if !model.is_empty() {
             detail.push(model.clone());
         }
-        detail.push(format!("{path}  ·  {fstype}  ·  {}", human_size(size)));
+        detail.push(format!("{path}, {fstype}, {}", human_size(size)));
         d.unmounted.push(Place {
             section: Section::NotMounted,
             name,
-            detail: detail.join("  ·  "),
+            detail: detail.join(", "),
             path: None,
             device: Some(path),
             fuse: false,
@@ -306,12 +306,12 @@ enum Update {
 /// Everything for the menu, gathered without waiting on any drive.
 pub fn gather(bookmarks: &[PathBuf], sftp_recent: &[String], remounts: &[Remount]) -> Vec<Place> {
     let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
-    let mut out = vec![Place::folder(Section::Places, "Home", home.clone())];
+    let mut out = vec![Place::folder(Section::Places, &tr!("places-home"), home.clone())];
     #[cfg(not(windows))]
-    out.push(Place::folder(Section::Places, "Root", PathBuf::from("/")));
+    out.push(Place::folder(Section::Places, &tr!("places-root"), PathBuf::from("/")));
     let trash = dirs::data_dir().map(|d| d.join("Trash/files"));
     if let Some(t) = trash.filter(|t| t.is_dir()) {
-        out.push(Place::folder(Section::Places, "Trash", t));
+        out.push(Place::folder(Section::Places, &tr!("places-trash"), t));
     }
     for b in bookmarks {
         let name = b.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| tilde(b));
@@ -362,7 +362,7 @@ fn down_again(places: &[Place], units: &[(String, PathBuf, String)], remounts: &
             out.push(Place {
                 section: Section::NotMounted,
                 name: point.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| tilde(point)),
-                detail: format!("{}  ·  {what}  ·  {unit}", tilde(point)),
+                detail: format!("{}, {what}, {unit}", tilde(point)),
                 path: None,
                 device: None,
                 fuse: true,
@@ -380,7 +380,7 @@ fn down_again(places: &[Place], units: &[(String, PathBuf, String)], remounts: &
             out.push(Place {
                 section: Section::NotMounted,
                 name: r.name.clone(),
-                detail: format!("{}  ·  {program}  ·  mounted before", tilde(&r.point)),
+                detail: format!("{}, {program}, {}", tilde(&r.point), tr!("places-mounted-before")),
                 path: None,
                 device: None,
                 fuse: true,
@@ -505,7 +505,7 @@ fn network(places: &[Place], recent: &[String], config_hosts: &[String]) -> Vec<
         out.push(Place {
             section: Section::Network,
             name: target.label.clone(),
-            detail: if from_config { "SFTP  ·  from ~/.ssh/config".into() } else { format!("SFTP  ·  {}", target.remote) },
+            detail: if from_config { format!("SFTP, {}", tr!("places-from-ssh-config")) } else { format!("SFTP, {}", target.remote) },
             path: None,
             device: None,
             fuse: false,
@@ -518,8 +518,8 @@ fn network(places: &[Place], recent: &[String], config_hosts: &[String]) -> Vec<
     }
     out.push(Place {
         section: Section::Network,
-        name: "Connect to SFTP…".into(),
-        detail: "A server you can reach with ssh, opened as a folder (needs sshfs)".into(),
+        name: tr!("places-connect-sftp"),
+        detail: tr!("places-connect-sftp-detail"),
         path: None,
         device: None,
         fuse: false,
@@ -574,7 +574,7 @@ impl Target {
                 None => (url, ""),
             };
             let (host, port) = match authority.rsplit_once(':') {
-                Some((h, p)) => (h, Some(p.parse::<u16>().map_err(|_| format!("\"{p}\" isn't a port number"))?)),
+                Some((h, p)) => (h, Some(p.parse::<u16>().map_err(|_| tr!("sftp-bad-port", text = p))?)),
                 None => (authority, None),
             };
             (host.to_string(), path.to_string(), port)
@@ -586,7 +586,7 @@ impl Target {
         };
         let host_name = host_part.rsplit('@').next().unwrap_or("");
         if host_name.is_empty() || host_part.contains(char::is_whitespace) || host_part.starts_with('-') {
-            return Err("Type the server as user@host:/folder (or just host)".into());
+            return Err(tr!("sftp-bad-target"));
         }
         let path = path.trim_end_matches('/').to_string();
         let path = if path.is_empty() && t.contains(":/") && !t.contains("://") { "/".to_string() } else { path };
@@ -619,7 +619,8 @@ pub fn mounts_dir() -> PathBuf {
 fn look_up(places: &[Place], ctx: &egui::Context) -> mpsc::Receiver<Update> {
     let (tx, rx) = mpsc::channel();
     for p in places {
-        if p.section == Section::Bookmarks || p.name == "Trash" {
+        // (The trash is a folder on the home drive: nothing to show for it.)
+        if p.section == Section::Bookmarks || p.path.as_ref().is_some_and(|x| x.ends_with("Trash/files")) {
             continue;
         }
         let Some(path) = p.path.clone() else { continue };
@@ -838,12 +839,16 @@ impl PlacesMenu {
                     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
                     let paint = ui.painter_at(rect);
                     if i == self.selected {
-                        paint.rect_filled(rect, 3.0, th.cursor);
+                        paint.rect_filled(rect, 0.0, th.cursor);
                     } else if resp.hovered() {
-                        paint.rect_filled(rect, 3.0, th.text.gamma_multiply(0.05));
+                        paint.rect_filled(rect, 0.0, th.text.gamma_multiply(0.05));
                     }
                     let top = rect.top() + row_h * 0.08;
+                    let on = i == self.selected;
                     let color = if p.path.is_some() || p.sftp.is_some() { th.folder } else { th.dim };
+                    let color = if on { theme::on_bar(color) } else { color };
+                    let dim = if on { theme::on_bar(th.dim) } else { th.dim };
+                    let mark_color = if on { theme::on_bar(th.selected) } else { th.selected };
                     let icon = match p.section {
                         Section::Places | Section::Bookmarks => "🗀",
                         Section::Network => "🖧",
@@ -854,18 +859,18 @@ impl PlacesMenu {
                     let name_r = paint.text(pos2(rect.left() + 32.0, top), Align2::LEFT_TOP, &p.name, font.clone(), color);
                     // Which pane is in it now.
                     let mark = match (here[0] == Some(i), here[1] == Some(i)) {
-                        (true, true) => "◂ both",
-                        (true, false) => "◂ left",
-                        (false, true) => "◂ right",
-                        _ => "",
+                        (true, true) => format!("◂ {}", tr!("places-here-both")),
+                        (true, false) => format!("◂ {}", tr!("places-here-left")),
+                        (false, true) => format!("◂ {}", tr!("places-here-right")),
+                        _ => String::new(),
                     };
-                    paint.text(pos2(name_r.right() + 10.0, name_r.center().y), Align2::LEFT_CENTER, mark, small.clone(), th.selected);
+                    paint.text(pos2(name_r.right() + 10.0, name_r.center().y), Align2::LEFT_CENTER, mark, small.clone(), mark_color);
                     if let Some((free, total)) = p.space {
-                        let t = format!("{} free of {}", human_size(free), human_size(total));
-                        paint.text(pos2(rect.right() - 8.0, name_r.center().y), Align2::RIGHT_CENTER, t, small.clone(), th.dim);
+                        let t = tr!("places-free-of", free = human_size(free), total = human_size(total));
+                        paint.text(pos2(rect.right() - 8.0, name_r.center().y), Align2::RIGHT_CENTER, t, small.clone(), dim);
                     }
                     let detail = egui::Rect::from_min_max(pos2(rect.left() + 32.0, name_r.bottom()), pos2(rect.right() - 8.0, rect.bottom()));
-                    paint.with_clip_rect(detail).text(detail.left_top(), Align2::LEFT_TOP, &p.detail, small.clone(), th.dim);
+                    paint.with_clip_rect(detail).text(detail.left_top(), Align2::LEFT_TOP, &p.detail, small.clone(), dim);
                     if resp.clicked() {
                         self.selected = i;
                         outcome = self.pick();
@@ -873,11 +878,11 @@ impl PlacesMenu {
                 }
                 ui.add_space(8.0);
                 let unmount = match self.places.get(self.selected) {
-                    Some(p) if p.can_unmount && (p.sftp.is_some() || p.again.is_some()) => "   Del forgets it",
-                    Some(p) if p.can_unmount => "   Del unmounts",
-                    _ => "",
+                    Some(p) if p.can_unmount && (p.sftp.is_some() || p.again.is_some()) => format!("   {}", tr!("places-del-forgets")),
+                    Some(p) if p.can_unmount => format!("   {}", tr!("places-del-unmounts")),
+                    _ => String::new(),
                 };
-                ui.label(egui::RichText::new(format!("Enter opens   ←→ other pane   letters jump{unmount}   Esc closes")).small().color(th.dim));
+                ui.label(egui::RichText::new(tr!("places-hint", del = unmount)).small().color(th.dim));
             });
         });
         // A click outside closes the menu.
@@ -938,9 +943,9 @@ fn output(cmd: &str, args: &[&str]) -> Result<String, String> {
             let err = String::from_utf8_lossy(&o.stderr);
             // udisksctl puts the useful part after the D-Bus error name.
             let msg = err.lines().last().unwrap_or("").rsplit(": ").next().unwrap_or("").trim().to_string();
-            Err(if msg.is_empty() { format!("{cmd} failed") } else { msg })
+            Err(if msg.is_empty() { tr!("mount-cmd-failed", program = cmd) } else { msg })
         }
-        Err(_) => Err(format!("{cmd} isn't installed")),
+        Err(_) => Err(tr!("mount-not-installed", program = cmd)),
     }
 }
 
@@ -948,7 +953,7 @@ fn run_mount(p: &Place) -> Result<Done, MountError> {
     if let Some(again) = &p.again {
         return mount_again(again);
     }
-    let dev = p.device.as_deref().ok_or("Nothing to mount")?;
+    let dev = p.device.as_deref().ok_or_else(|| tr!("mount-nothing"))?;
     let out = output("udisksctl", &["mount", "-b", dev])?;
     // "Mounted /dev/sdb1 at /run/media/me/STICK" (older versions end with a full stop).
     if let Some(at) = out.split(" at ").nth(1) {
@@ -958,16 +963,16 @@ fn run_mount(p: &Place) -> Result<Done, MountError> {
     std::fs::read_to_string("/proc/self/mountinfo")
         .ok()
         .and_then(|t| parse_mountinfo(&t).into_iter().rev().find(|m| m.source == dev).map(|m| Done::Mounted(m.point)))
-        .ok_or_else(|| "it was mounted, but Duopane couldn't tell where".into())
+        .ok_or_else(|| tr!("mount-where").into())
 }
 
 fn run_unmount(p: &Place) -> Result<Done, MountError> {
     if !p.fuse {
-        let dev = p.device.as_deref().ok_or("Nothing to unmount")?;
+        let dev = p.device.as_deref().ok_or_else(|| tr!("unmount-nothing"))?;
         output("udisksctl", &["unmount", "-b", dev])?;
         return Ok(Done::Unmounted(None));
     }
-    let dir = p.path.as_ref().ok_or("Nothing to unmount")?;
+    let dir = p.path.as_ref().ok_or_else(|| tr!("unmount-nothing"))?;
     // A systemd service's mount is stopped through systemd, which then knows it's down.
     if let Some(unit) = unit_for(dir) {
         output("systemctl", &["--user", "stop", &unit])?;
@@ -998,13 +1003,13 @@ fn mount_again(again: &Again) -> Result<Done, MountError> {
             let started = output("systemctl", &["--user", "start", unit]);
             let point = unit_for_name(unit, if started.is_ok() { 50 } else { 300 });
             if started.is_err() && !point.as_deref().is_some_and(is_mounted) {
-                return Err(format!("{unit} didn't start; \"journalctl --user -u {unit}\" says why").into());
+                return Err(tr!("mount-unit-failed", unit = unit).into());
             }
             point
         }
         Again::Command { args, point } => {
             use std::os::unix::process::CommandExt;
-            let (program, rest) = args.split_first().ok_or("Nothing to run")?;
+            let (program, rest) = args.split_first().ok_or_else(|| tr!("mount-nothing-to-run"))?;
             let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
             // Its own process group, so it outlives Duopane (and its terminal).
             let mut child = std::process::Command::new(program)
@@ -1015,7 +1020,7 @@ fn mount_again(again: &Again) -> Result<Done, MountError> {
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::piped())
                 .spawn()
-                .map_err(|e| format!("couldn't run {program}: {e}"))?;
+                .map_err(|e| tr!("mount-couldnt-run", program = program, error = e.to_string()))?;
             let point = Some(point.clone());
             let started = std::time::Instant::now();
             loop {
@@ -1028,11 +1033,11 @@ fn mount_again(again: &Again) -> Result<Done, MountError> {
                     if !status.success() {
                         let mut err = String::new();
                         let _ = std::io::Read::read_to_string(&mut child.stderr.take().ok_or("")?, &mut err);
-                        return Err(err.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("it stopped with an error").to_string().into());
+                        return Err(err.lines().map(str::trim).rfind(|l| !l.is_empty()).map_or_else(|| tr!("mount-stopped"), str::to_string).into());
                     }
                 }
                 if started.elapsed() > std::time::Duration::from_secs(20) {
-                    return Err("it didn't come up within 20 seconds".into());
+                    return Err(tr!("mount-timeout").into());
                 }
                 std::thread::sleep(std::time::Duration::from_millis(200));
             }
@@ -1043,7 +1048,7 @@ fn mount_again(again: &Again) -> Result<Done, MountError> {
             point
         }
     };
-    point.map(Done::Mounted).ok_or_else(|| "it was mounted, but Duopane couldn't tell where".into())
+    point.map(Done::Mounted).ok_or_else(|| tr!("mount-where").into())
 }
 
 /// The mount point of a service, once it's mounted (waiting up to `tries` × 200 ms).
@@ -1085,7 +1090,7 @@ fn run_sftp(text: &str, password: Option<String>) -> Result<Done, MountError> {
             return Ok(Done::Mounted(dir));
         }
     }
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't make {}: {e}", tilde(&dir)))?;
+    std::fs::create_dir_all(&dir).map_err(|e| tr!("couldnt-create", name = tilde(&dir), error = e.to_string()))?;
     // New servers are remembered on first use, as ssh asks you to; a server whose
     // key has changed since is refused.
     let mut opts = "reconnect,ServerAliveInterval=15,ServerAliveCountMax=3,ConnectTimeout=10,StrictHostKeyChecking=accept-new".to_string();
@@ -1100,7 +1105,7 @@ fn run_sftp(text: &str, password: Option<String>) -> Result<Done, MountError> {
         Ok(c) => c,
         Err(_) => {
             let _ = std::fs::remove_dir(&dir);
-            return Err("sshfs isn't installed (it's in most distributions' packages)".into());
+            return Err(tr!("sshfs-missing").into());
         }
     };
     if let Some(mut stdin) = child.stdin.take() {
@@ -1135,20 +1140,20 @@ fn run_sftp(text: &str, password: Option<String>) -> Result<Done, MountError> {
 fn sftp_error(stderr: &str, had_password: bool) -> MountError {
     let has = |s: &str| stderr.contains(s);
     if has("Permission denied") || has("Too many authentication failures") {
-        return if had_password { MountError::Failed("the password wasn't accepted".into()) } else { MountError::NeedsPassword };
+        return if had_password { MountError::Failed(tr!("sftp-wrong-password")) } else { MountError::NeedsPassword };
     }
     MountError::Failed(if has("REMOTE HOST IDENTIFICATION HAS CHANGED") || has("Host key verification failed") {
-        "the server's identity has changed since last time; check it with ssh in a terminal".into()
+        tr!("sftp-host-changed")
     } else if has("Could not resolve hostname") {
-        "couldn't find that server".into()
+        tr!("sftp-no-host")
     } else if has("Connection refused") {
-        "the server refused the connection (is ssh running there?)".into()
+        tr!("sftp-refused")
     } else if has("timed out") || has("No route to host") {
-        "couldn't reach the server".into()
+        tr!("sftp-unreachable")
     } else if has("No such file") {
-        "that folder isn't on the server".into()
+        tr!("sftp-no-folder")
     } else {
-        stderr.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("sshfs failed").to_string()
+        stderr.lines().map(str::trim).rfind(|l| !l.is_empty()).map_or_else(|| tr!("mount-cmd-failed", program = "sshfs"), str::to_string)
     })
 }
 
@@ -1283,7 +1288,7 @@ mod tests {
     #[test]
     fn ssh_errors_explained() {
         assert_eq!(sftp_error("per@nas: Permission denied (publickey,password).", false), MountError::NeedsPassword);
-        assert_eq!(sftp_error("Permission denied, please try again.", true), MountError::Failed("the password wasn't accepted".into()));
+        assert_eq!(sftp_error("Permission denied, please try again.", true), MountError::Failed(tr!("sftp-wrong-password")));
         assert!(matches!(sftp_error("ssh: Could not resolve hostname nope: Name or service not known\nread: Connection reset by peer", false), MountError::Failed(m) if m.contains("find")));
     }
 

@@ -1,9 +1,9 @@
 //! The Lister (F3): a full-window viewer for text, code, documents, pictures,
 //! PDFs, music and video, in the spirit of Total/Double Commander's lister.
 //!
-//! Keys: Esc/Q/F3 close · N/P next/previous file · 1 preview, 2 text, 3 hex ·
-//! W wrap · Ctrl+F find (Enter = next) · +/-/0 zoom · PgUp/PgDn pages ·
-//! Space play/pause · Left/Right seek · Up/Down volume (media).
+//! Keys: Esc/Q/F3 close, N/P next/previous file, 1 preview, 2 text, 3 hex ·
+//! W wrap, Ctrl+F find (Enter = next), +/-/0 zoom, PgUp/PgDn pages ·
+//! Space play/pause, Left/Right seek, Up/Down volume (media).
 //! PDF: Up/Down scroll and run on into the next / previous page; Shift+Left/Right
 //! scroll sideways. Zoomed pictures: the arrows, PgUp/PgDn, Home/End move round.
 
@@ -28,7 +28,8 @@ enum Content {
     Loading(Receiver<Loaded>),
     Text(TextDoc),
     /// Markdown shown as a formatted page; `base` makes relative picture links work.
-    Markdown { text: String, cache: Box<egui_commonmark::CommonMarkCache>, base: String },
+    /// `html`: made from a web page (`text` is then the Markdown made from it).
+    Markdown { text: String, cache: Box<egui_commonmark::CommonMarkCache>, base: String, html: bool },
     Hex(Vec<u8>, bool),
     Image { tex: TextureHandle, orig: [u32; 2] },
     Pdf(PdfView),
@@ -192,24 +193,24 @@ impl Lister {
             .show(root, |ui| {
                 ui.horizontal(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Close  Esc").clicked() {
+                        if ui.button(format!("{}  Esc", tr!("close"))).clicked() {
                             action = ListerAction::Close;
                         }
-                        if ui.button("Open in app").on_hover_text("Open with the system's usual app").clicked() {
+                        if ui.button(tr!("lister-open-in-app")).on_hover_text(tr!("lister-open-in-app-tip")).clicked() {
                             let _ = open::that_detached(&self.path);
                         }
-                        if matches!(self.content, Content::Text(_)) && ui.button("Find  Ctrl+F").clicked() {
+                        if matches!(self.content, Content::Text(_)) && ui.button(format!("{}  Ctrl+F", tr!("lister-find"))).clicked() {
                             self.open_find();
                         }
                         if matches!(self.content, Content::Text(_)) {
                             let mut w = self.wrap;
-                            if ui.checkbox(&mut w, "Wrap  W").changed() {
+                            if ui.checkbox(&mut w, format!("{}  W", tr!("lister-wrap"))).changed() {
                                 self.wrap = w;
                                 self.wrap_rows = None;
                             }
                         }
                         if matches!(self.content, Content::Image { .. } | Content::Pdf(_)) {
-                            if ui.button("Fit  0").clicked() {
+                            if ui.button(format!("{}  0", tr!("lister-fit"))).clicked() {
                                 self.zoom = None;
                             }
                             if ui.button("+").clicked() {
@@ -220,7 +221,7 @@ impl Lister {
                             }
                         }
                         ui.separator();
-                        for (m, label) in [(Mode::Hex, "Hex  3"), (Mode::Text, "Text  2"), (Mode::Auto, "Preview  1")] {
+                        for (m, label) in [(Mode::Hex, format!("{}  3", tr!("lister-hex"))), (Mode::Text, format!("{}  2", tr!("lister-text"))), (Mode::Auto, format!("{}  1", tr!("lister-preview")))] {
                             if ui.selectable_label(self.mode == m, label).clicked() && self.mode != m {
                                 self.reopen(m);
                             }
@@ -247,7 +248,7 @@ impl Lister {
             .show(root, |ui| {
                 ui.horizontal(|ui| {
                     if let Some(f) = &mut self.find {
-                        ui.label("Find:");
+                        ui.label(tr!("lister-find-label"));
                         let r = ui.add(egui::TextEdit::singleline(&mut f.query).id(egui::Id::unique("lister_find")).desired_width(240.0));
                         if f.focus {
                             r.request_focus();
@@ -261,11 +262,11 @@ impl Lister {
                         }
                     } else {
                         let hint = match &self.content {
-                            Content::Media(_) => "Space play/pause · Left/Right seek 5 s · Up/Down volume · N/P next/previous file · Esc close",
-                            Content::Pdf(_) => "↑/↓ scroll · ←/→ or PgUp/PgDn page · +/−/0 zoom · N/P next/previous file · Esc close",
-                            Content::Image { .. } => "+/−/0 zoom · arrows move round a zoomed picture · N/P next/previous file · Esc close",
-                            Content::Markdown { .. } => "Up/Down/PgUp/PgDn scroll · 2 source · 3 hex · N/P next/previous file · Esc close",
-                            _ => "Ctrl+F find · W wrap · 1/2/3 preview/text/hex · N/P next/previous file · Esc close",
+                            Content::Media(_) => tr!("lister-keys-media"),
+                            Content::Pdf(_) => tr!("lister-keys-pdf"),
+                            Content::Image { .. } => tr!("lister-keys-picture"),
+                            Content::Markdown { .. } => tr!("lister-keys-markdown"),
+                            _ => tr!("lister-keys-text"),
                         };
                         ui.label(egui::RichText::new(hint).color(th.dim).small());
                     }
@@ -276,7 +277,7 @@ impl Lister {
             .frame(egui::Frame::default().fill(th.pane).inner_margin(0.0))
             .show(root, |ui| match &mut self.content {
                 Content::Loading(_) => {
-                    ui.centered_and_justified(|ui| ui.label(egui::RichText::new("Loading…").color(th.dim)));
+                    ui.centered_and_justified(|ui| ui.label(egui::RichText::new(tr!("lister-loading")).color(th.dim)));
                     ctx.request_repaint_after(Duration::from_millis(50));
                 }
                 Content::Error(e) => {
@@ -300,30 +301,31 @@ impl Lister {
         match &self.content {
             Content::Loading(_) => size,
             Content::Error(_) => size,
-            Content::Markdown { text, .. } => format!("Markdown · {} lines · {size} · 2 shows the source", text.lines().count()),
+            Content::Markdown { html: true, .. } => tr!("lister-about-html", size = &size),
+            Content::Markdown { text, .. } => tr!("lister-about-markdown", lines = text.lines().count(), size = &size),
             Content::Text(d) => {
                 // A folder's own size means nothing here; the tree ends with the real total.
-                let mut s = if d.kind == "Folder" {
-                    format!("Folder · {} lines", d.lines.len())
+                let mut s = if d.kind == tr!("lister-kind-folder") {
+                    tr!("lister-about-folder", kind = &d.kind, lines = d.lines.len())
                 } else {
-                    format!("{} · {} lines · {size}", d.kind, d.lines.len())
+                    tr!("lister-about-text", kind = &d.kind, lines = d.lines.len(), size = &size)
                 };
                 if !d.note.is_empty() {
-                    s.push_str(" · ");
+                    s.push_str(", ");
                     s.push_str(&d.note);
                 }
                 s
             }
-            Content::Hex(_, cut) => format!("Hex · {size}{}", if *cut { " · showing the first 16 MB" } else { "" }),
+            Content::Hex(_, cut) => format!("{}, {size}{}", tr!("lister-hex"), if *cut { format!(", {}", tr!("lister-first-16-mb")) } else { String::new() }),
             Content::Image { orig, .. } => {
-                let z = self.zoom.map(|z| format!(" · {:.0}%", z * 100.0)).unwrap_or_default();
-                format!("Picture · {}×{} · {size}{z}", orig[0], orig[1])
+                let z = self.zoom.map(|z| format!(", {:.0}%", z * 100.0)).unwrap_or_default();
+                format!("{}, {}×{}, {size}{z}", tr!("lister-picture"), orig[0], orig[1])
             }
-            Content::Pdf(p) => format!("PDF · page {} of {} · {size}", p.page, p.pages),
+            Content::Pdf(p) => tr!("lister-about-pdf", page = p.page, pages = p.pages, size = &size),
             Content::Media(m) => {
-                let kind = if m.player.video { "Video" } else { "Audio" };
-                let len = m.player.duration().map(|d| format!(" · {}", fmt_time(d))).unwrap_or_default();
-                format!("{kind}{len} · {size} · {}", m.player.info.summary)
+                let kind = if m.player.video { tr!("qv-video") } else { tr!("qv-audio") };
+                let len = m.player.duration().map(|d| format!(", {}", fmt_time(d))).unwrap_or_default();
+                format!("{kind}{len}, {size}, {}", m.player.info.summary)
             }
         }
     }
@@ -333,9 +335,9 @@ impl Lister {
             let Ok(loaded) = rx.try_recv() else { return };
             self.content = match loaded {
                 Loaded::Text(d) => Content::Text(d),
-                Loaded::Markdown(text) => {
+                Loaded::Markdown { text, html } => {
                     let dir = self.path.parent().map(|p| p.display().to_string()).unwrap_or_default();
-                    Content::Markdown { text, cache: Box::default(), base: format!("file://{dir}/") }
+                    Content::Markdown { text, cache: Box::default(), base: format!("file://{dir}/"), html }
                 }
                 Loaded::Hex(b, cut) => Content::Hex(b, cut),
                 Loaded::Error(e) => Content::Error(e),
@@ -346,7 +348,7 @@ impl Lister {
                 Loaded::Media { video } => {
                     let player = Player::new(&self.path, video, volume);
                     if !player.usable() {
-                        Content::Error(player.error.clone().unwrap_or_else(|| "Can't play this file.".into()))
+                        Content::Error(player.error.clone().unwrap_or_else(|| tr!("lister-cant-play")))
                     } else {
                         let cover_rx = (!video && player.info.has_cover).then(|| {
                             let (tx, rx) = mpsc::channel();
@@ -583,7 +585,7 @@ impl Lister {
             if let Some(b) = line[from_byte..].find(&q) {
                 let col = line[..from_byte + b].chars().count();
                 f.hit = Some((l, col));
-                f.message = format!("Line {}", l + 1);
+                f.message = tr!("lister-line", line = l + 1);
                 let row = self.row_of(l, col);
                 self.want_offset = Some((row as f32 * self.row_h_guess() - self.view_h / 3.0).max(0.0));
                 return;
@@ -593,7 +595,7 @@ impl Lister {
             }
         }
         f.hit = None;
-        f.message = "Not found".into();
+        f.message = tr!("lister-not-found");
     }
 
     fn row_h_guess(&self) -> f32 {
@@ -616,7 +618,7 @@ impl Lister {
         if let Some(o) = self.want_offset.take() {
             area = area.vertical_scroll_offset(o);
         }
-        let Content::Markdown { text, cache, base } = &mut self.content else { return };
+        let Content::Markdown { text, cache, base, .. } = &mut self.content else { return };
         let out = area.show(ui, |ui| {
             let w = ui.available_width();
             let col = w.min(900.0);
@@ -852,7 +854,7 @@ fn pdf_ui(ui: &mut egui::Ui, ctx: &egui::Context, pdf: &mut PdfView, path: &Path
         ui.colored_label(th.error, e.as_str());
     }
     let Some((_, tex)) = &pdf.tex else {
-        ui.centered_and_justified(|ui| ui.label(egui::RichText::new("Rendering page…").color(th.dim)));
+        ui.centered_and_justified(|ui| ui.label(egui::RichText::new(tr!("lister-rendering")).color(th.dim)));
         return;
     };
     let size = tex.size_vec2();
@@ -910,7 +912,7 @@ fn media_ui(ui: &mut egui::Ui, ctx: &egui::Context, m: &mut MediaView, volume: f
                 painter.image(t.id(), Rect::from_min_size(left.min, size * s), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             }
             None => {
-                painter.rect_filled(left, 8.0, th.header);
+                painter.rect_filled(left, 0.0, th.header);
                 painter.text(left.center(), Align2::CENTER_CENTER, "♫", FontId::proportional(96.0), th.dim);
             }
         }
@@ -937,11 +939,11 @@ fn media_ui(ui: &mut egui::Ui, ctx: &egui::Context, m: &mut MediaView, volume: f
     let track_w = (cui.available_width() - vol_w - 40.0).max(60.0);
     let (track, resp) = cui.allocate_exact_size(vec2(track_w, 20.0), Sense::click_and_drag());
     let line = Rect::from_center_size(track.center(), vec2(track.width(), 6.0));
-    cui.painter().rect_filled(line, 3.0, th.border);
+    cui.painter().rect_filled(line, 0.0, th.border);
     if let Some(d) = dur.filter(|d| *d > 0.0) {
         let frac = (pos / d).clamp(0.0, 1.0) as f32;
         let done = Rect::from_min_max(line.min, pos2(line.left() + line.width() * frac, line.bottom()));
-        cui.painter().rect_filled(done, 3.0, th.accent);
+        cui.painter().rect_filled(done, 0.0, th.accent);
         cui.painter().circle_filled(pos2(done.right(), line.center().y), 7.0, th.accent);
         if resp.clicked() || resp.drag_stopped() {
             if let Some(p) = resp.interact_pointer_pos() {

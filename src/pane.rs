@@ -224,7 +224,7 @@ impl Pane {
         let r = match self.loading.as_ref()?.rx.try_recv() {
             Ok(r) => r,
             Err(mpsc::TryRecvError::Empty) => return None,
-            Err(mpsc::TryRecvError::Disconnected) => Err("Reading the folder failed".to_string()),
+            Err(mpsc::TryRecvError::Disconnected) => Err(tr!("folder-read-failed")),
         };
         let l = self.loading.take()?;
         let r = self.complete(&l.path, l.then, r);
@@ -529,13 +529,13 @@ impl Pane {
     }
 
     pub fn go_back(&mut self) -> Result<(), String> {
-        let Some(prev) = self.back.pop() else { return Err("No earlier folder".into()) };
+        let Some(prev) = self.back.pop() else { return Err(tr!("history-no-earlier")) };
         let old = self.path.clone();
         self.start_load(&prev, After::Back { old })
     }
 
     pub fn go_forward(&mut self) -> Result<(), String> {
-        let Some(next) = self.forward.pop() else { return Err("No later folder".into()) };
+        let Some(next) = self.forward.pop() else { return Err(tr!("history-no-later")) };
         let old = self.path.clone();
         self.start_load(&next, After::Forward { old })
     }
@@ -909,7 +909,7 @@ fn fetch(path: &Path, cache: IndexCache) -> Result<Fetched, String> {
             return fetch_archive(path, &file, cache);
         }
     }
-    let all = read_entries(path).map_err(|e| format!("Can't open {}: {}", path.display(), e))?;
+    let all = read_entries(path).map_err(|e| tr!("cant-open", name = path.display().to_string(), error = e.to_string()))?;
     let mtime = fs::metadata(path).and_then(|m| m.modified()).ok();
     Ok(Fetched::Dir { all, mtime })
 }
@@ -947,10 +947,10 @@ fn fetch_archive(path: &Path, file: &Path, cache: IndexCache) -> Result<Fetched,
     let mtime = fs::metadata(file).and_then(|m| m.modified()).ok();
     let index = match cache {
         Some((f, m, index)) if f == file && m == mtime => index,
-        _ => Arc::new(crate::archive::build_index(file).map_err(|e| format!("Can't open {}: {e}", file.display()))?),
+        _ => Arc::new(crate::archive::build_index(file).map_err(|e| tr!("cant-open", name = file.display().to_string(), error = e.to_string()))?),
     };
     if !index.is_dir(&inner) {
-        return Err(format!("No folder “{inner}” in {}", file.display()));
+        return Err(tr!("archive-no-folder", folder = &inner, archive = file.display().to_string()));
     }
     let all = index
         .children(&inner)
@@ -1054,11 +1054,11 @@ pub enum Collation {
 impl Collation {
     pub const ALL: [Collation; 3] = [Collation::Plain, Collation::Swedish, Collation::Danish];
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Collation::Plain => "English and most languages (Å, Ä, Ö with A and O)",
-            Collation::Swedish => "Swedish, Finnish (… X Y Z Å Ä Ö)",
-            Collation::Danish => "Danish, Norwegian (… X Y Z Æ Ø Å)",
+            Collation::Plain => tr!("sort-plain"),
+            Collation::Swedish => tr!("sort-swedish"),
+            Collation::Danish => tr!("sort-danish"),
         }
     }
 

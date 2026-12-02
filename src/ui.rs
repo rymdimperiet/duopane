@@ -1,6 +1,7 @@
 //! Drawing the main window: the two panes and the bars at the bottom.
 
-use crate::app::{plural, Action, App};
+use crate::app::{Action, App};
+use crate::i18n::tr;
 use crate::pane::{human_size, Pane, SortKey};
 use crate::settings::ColumnWidths;
 use crate::theme;
@@ -30,32 +31,12 @@ impl App {
                 // Holding Alt, Shift or Ctrl shows what the F-keys do with that key,
                 // like Double Commander's function-key bar.
                 let m = ui.input(|i| i.modifiers);
-                if m.alt || m.shift || m.ctrl || m.command {
-                    self.modifier_key_bar(ui, m);
-                    return;
-                }
-                {
-                    let keys: [(&str, &str, &'static str); 10] = [
-                        ("F2", "Rename", "rename"),
-                        ("F3", "View", "view"),
-                        ("F4", "Edit", "edit"),
-                        ("F5", "Copy", "copy"),
-                        ("F6", "Move", "move"),
-                        ("F7", "New folder", "new_folder"),
-                        ("F8", "Trash", "delete"),
-                        ("Ctrl+P", "Go to", "go_to"),
-                        ("Ctrl+Shift+P", "Commands", "command_palette"),
-                        ("F12", "Appearance", "appearance"),
-                    ];
-                    let entries = keys.iter().map(|(k, label, id)| (k.to_string(), label.to_string(), Action::RunId(id))).collect();
-                    self.key_row(ui, entries, None);
-                }
+                self.modifier_key_bar(ui, m);
             });
-
     }
 
-    /// The function-key bar while a modifier key is held: every F-key that has a
-    /// command with exactly these modifiers (from the current key bindings).
+    /// The function-key bar: every F-key that has a command with exactly the
+    /// modifiers held (from the current key bindings). Other shortcuts are in F1.
     fn modifier_key_bar(&mut self, ui: &mut egui::Ui, m: egui::Modifiers) {
         use crate::app::CmdRef;
         use crate::commands::Shortcut;
@@ -66,11 +47,16 @@ impl App {
             Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9, Key::Num0,
         ];
         let mut entries: Vec<(String, String, CmdRef)> = Vec::new();
+        let plain = !(m.alt || m.shift || m.ctrl || m.command);
         for key in KEYS {
+            // Bare number keys type into the name search.
+            if plain && !matches!(key, Key::F1 | Key::F2 | Key::F3 | Key::F4 | Key::F5 | Key::F6 | Key::F7 | Key::F8 | Key::F9 | Key::F10 | Key::F11 | Key::F12) {
+                continue;
+            }
             let sc = Shortcut::from_event(key, m);
             if let Some(&cmd) = self.bindings.get(&sc).filter(|c| !entries.iter().any(|e| e.2 == **c)) {
                 let label = match cmd {
-                    CmdRef::Builtin(i) => short_label(self.commands[i].id).map(str::to_string).unwrap_or_else(|| {
+                    CmdRef::Builtin(i) => short_label(self.commands[i].id).unwrap_or_else(|| {
                         self.commands[i].title.trim_end_matches('…').to_string()
                     }),
                     CmdRef::Custom(i) => self.settings.custom_commands.get(i).map(|c| c.title.clone()).unwrap_or_default(),
@@ -81,7 +67,7 @@ impl App {
         let empty = entries.is_empty().then(|| {
             let held = Shortcut { key: Key::F1, ctrl: m.ctrl || m.command, shift: m.shift, alt: m.alt }.label();
             let held = held.trim_end_matches("F1").trim_end_matches('+').to_string();
-            format!("No commands on F-keys or numbers with {held}")
+            tr!("keybar-nothing-held", keys = &held)
         });
         let entries = entries.into_iter().map(|(k, label, cmd)| (k, label, Action::Run(cmd))).collect();
         self.key_row(ui, entries, empty);
@@ -99,9 +85,9 @@ impl App {
         let more_w = width(ui, "…", &body) + gap + 4.0;
         // As tall as the buttons, also when there are none, so the panes above
         // don't move when a modifier key changes what the bar shows.
-        let height = ui.spacing().interact_size.y.max(width_height(ui, "Copy", &body).1);
+        let height = ui.spacing().interact_size.y.max(width_height(ui, "Cp", &body).1);
         // A newer version shows at the right end.
-        let update = self.update.as_ref().map(|u| (format!("Duopane {} is out", u.version), u.url.clone()));
+        let update = self.update.as_ref().map(|u| (tr!("update-out", version = &u.version), u.url.clone()));
         let update_w = update.as_ref().map_or(0.0, |(t, _)| width(ui, t, &body) + pad + gap * 2.0);
         ui.horizontal(|ui| {
             ui.set_min_height(height);
@@ -126,7 +112,7 @@ impl App {
             if let Some((text, url)) = &update {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let b = egui::Button::new(egui::RichText::new(text).color(th.accent)).small();
-                    if ui.add(b).on_hover_text("A newer version is available: open its download page").clicked() {
+                    if ui.add(b).on_hover_text(tr!("update-tip")).clicked() {
                         let _ = open::that_detached(url);
                     }
                 });
@@ -157,15 +143,10 @@ impl App {
                     .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if let Some(job) = &self.job {
-                        let in_bytes = job.label.starts_with("Copying")
-                            || job.label.starts_with("Extracting")
-                            || job.label.starts_with("Packing")
-                            || job.label.starts_with("Unpacking")
-                            || (job.label.starts_with("Moving") && !job.label.contains("trash"));
-                        let text = if in_bytes {
-                            format!("{} — {} of {}", job.label, human_size(job.done), human_size(job.total))
+                        let text = if job.in_bytes {
+                            tr!("job-progress", job = &job.label, done = human_size(job.done), total = human_size(job.total))
                         } else {
-                            format!("{} — {} of {}", job.label, job.done, job.total)
+                            tr!("job-progress", job = &job.label, done = job.done.to_string(), total = job.total.to_string())
                         };
                         ui.add(egui::ProgressBar::new(job.fraction()).desired_width(320.0).text(text));
                         let current = Path::new(&job.current)
@@ -173,14 +154,14 @@ impl App {
                             .map(|n| n.to_string_lossy().into_owned())
                             .unwrap_or_default();
                         ui.label(egui::RichText::new(current).color(theme::c().dim).small());
-                        if ui.button("Cancel").clicked() {
+                        if ui.button(tr!("cancel")).clicked() {
                             self.actions.push(Action::RunId("cancel_job"));
                         }
                         if !self.queue.is_empty() {
-                            ui.label(egui::RichText::new(format!("+{} queued", self.queue.len())).color(theme::c().dim));
+                            ui.label(egui::RichText::new(tr!("job-queued", count = self.queue.len())).color(theme::c().dim));
                         }
                     } else if !self.quick.is_empty() && self.quick_at.elapsed() < Duration::from_millis(crate::app::QUICK_SEARCH_MS) {
-                        ui.label(egui::RichText::new(format!("Find: {}", self.quick)).color(theme::c().accent));
+                        ui.label(egui::RichText::new(tr!("quick-find", text = &self.quick)).color(theme::c().accent));
                     } else if let Some(s) = &self.status {
                         if s.at.elapsed() < Duration::from_secs(if s.error { 8 } else { 5 }) {
                             ui.label(egui::RichText::new(&s.text).color(if s.error { theme::c().error } else { theme::c().ok }));
@@ -291,7 +272,7 @@ fn pane_divider(ui: &mut egui::Ui, rect: egui::Rect, area: egui::Rect, stacked: 
             ui.painter().vline(rect.center().x, area.y_range().shrink(area.height() * 0.3), stroke);
         }
     }
-    let _ = r.on_hover_text_at_pointer("Drag to move. Double-click: back to the middle.\nCtrl+double-click: reset the columns too.");
+    let _ = r.on_hover_text_at_pointer(tr!("divider-tip"));
 }
 
 /// Draws one pane: path bar, column headers, the list and a summary line.
@@ -301,8 +282,7 @@ fn pane_divider(ui: &mut egui::Ui, rect: egui::Rect, area: egui::Rect, stacked: 
 fn pane_ui(ui: &mut egui::Ui, pane: &mut Pane, idx: usize, active: bool, keys: bool, bookmarked: bool, set: &mut ColumnWidths, actions: &mut Vec<Action>) {
     let frame = egui::Frame::default()
         .fill(theme::c().pane)
-        .stroke(Stroke::new(1.0_f32, if active { theme::c().accent } else { theme::c().border }))
-        .corner_radius(4.0);
+        .stroke(Stroke::new(1.0_f32, if active { theme::c().accent } else { theme::c().border }));
     let resp = frame.show(ui, |ui| {
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
         let full_w = ui.available_width();
@@ -315,7 +295,7 @@ fn pane_ui(ui: &mut egui::Ui, pane: &mut Pane, idx: usize, active: bool, keys: b
         // Columns are as wide as the text they hold, unless dragged wider or narrower.
         let (fit_size, fit_date) = ui.ctx().fonts_mut(|f| {
             let mut w = |s: &str| f.layout_no_wrap(s.to_string(), small.clone(), Color32::WHITE).size().x;
-            (w("888.8 MB") + 16.0, w("8888-88-88 88:88").max(w("Modified") + 14.0) + 28.0)
+            (w("888.8 MB") + 16.0, w("8888-88-88 88:88").max(w(&tr!("column-modified")) + 14.0) + 28.0)
         });
         let date = set.date.unwrap_or(fit_date);
         let widths = ColWidths {
@@ -329,11 +309,11 @@ fn pane_ui(ui: &mut egui::Ui, pane: &mut Pane, idx: usize, active: bool, keys: b
         let (head_rect, _) = ui.allocate_exact_size(vec2(full_w, theme::row_height(body_size)), Sense::hover());
         let cols = columns(head_rect, &widths);
         for (rect, key, label, left) in [
-            (cols.0, SortKey::Name, "Name", true),
-            (cols.1, SortKey::Size, "Size", false),
-            (cols.2, SortKey::Modified, "Modified", false),
+            (cols.0, SortKey::Name, tr!("column-name"), true),
+            (cols.1, SortKey::Size, tr!("column-size"), false),
+            (cols.2, SortKey::Modified, tr!("column-modified"), false),
         ] {
-            let r = ui.interact(rect, egui::Id::unique(("head", idx, label)), Sense::click());
+            let r = ui.interact(rect, egui::Id::unique(("head", idx, key as u8)), Sense::click());
             // The Name column also stands for "type" (sorting by type keeps names in view).
             let here = |k: SortKey| k == key || (left && k == SortKey::Extension);
             let sorted = here(pane.sort);
@@ -346,9 +326,9 @@ fn pane_ui(ui: &mut egui::Ui, pane: &mut Pane, idx: usize, active: bool, keys: b
             };
             let color = if r.hovered() || sorted { theme::c().text } else { theme::c().dim };
             let shown = match (left, pane.sort, pane.then) {
-                (true, SortKey::Extension, _) => "Name (by type)",
-                (true, _, Some((SortKey::Extension, _))) => "Name (then type)",
-                _ => label,
+                (true, SortKey::Extension, _) => tr!("column-name-by-type"),
+                (true, _, Some((SortKey::Extension, _))) => tr!("column-name-then-type"),
+                _ => label.clone(),
             };
             let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
             let text_rect = painter.text(pos2(x, rect.center().y), align, shown, small.clone(), color);
@@ -362,7 +342,7 @@ fn pane_ui(ui: &mut egui::Ui, pane: &mut Pane, idx: usize, active: bool, keys: b
                 let tiny = FontId::proportional(small.size * 0.75);
                 painter.text(arrow_at + vec2(5.0, -2.0), Align2::LEFT_CENTER, "2", tiny, dim);
             }
-            let r = r.on_hover_text("Click to sort by this, again to reverse. Ctrl+click: sort by this second.");
+            let r = r.on_hover_text(tr!("column-tip"));
             if r.clicked() {
                 actions.push(Action::Activate(idx));
                 if ui.input(|i| i.modifiers.ctrl || i.modifiers.command) {
@@ -413,8 +393,8 @@ fn pane_ui(ui: &mut egui::Ui, pane: &mut Pane, idx: usize, active: bool, keys: b
             if n == 0 {
                 let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
                 let (msg, color) = match &pane.error {
-                    Some(e) => (e.as_str(), theme::c().error),
-                    None => ("This folder is empty", theme::c().dim),
+                    Some(e) => (e.clone(), theme::c().error),
+                    None => (tr!("folder-empty"), theme::c().dim),
                 };
                 ui.painter().text(pos2(rect.left() + name_indent(body_size), rect.center().y), Align2::LEFT_CENTER, msg, small.clone(), color);
                 return;
@@ -433,13 +413,13 @@ fn pane_ui(ui: &mut egui::Ui, pane: &mut Pane, idx: usize, active: bool, keys: b
         ui.painter().hline(foot_rect.x_range(), foot_rect.top(), Stroke::new(1.0_f32, theme::c().border));
         let (dirs, files, sel, bytes) = pane.summary();
         let text = if sel > 0 {
-            format!("{sel} of {} selected · {}", dirs + files, human_size(bytes))
+            tr!("footer-selected", selected = sel, count = dirs + files, size = human_size(bytes))
         } else {
-            format!("{} · {}", plural(dirs, "folder"), plural(files, "file"))
+            format!("{}, {}", tr!("count-folders", count = dirs), tr!("count-files", count = files))
         };
-        let hidden = if pane.show_hidden { "" } else { "   (hidden files not shown: Ctrl+.)" };
+        let hidden = if pane.show_hidden { String::new() } else { format!("   {}", tr!("footer-hidden")) };
         let (text, hidden) = match pane.loading_path() {
-            Some(p) => (format!("Loading {}…", crate::app::tilde(p)), ""),
+            Some(p) => (tr!("footer-loading", path = crate::app::tilde(p)), String::new()),
             None => (text, hidden),
         };
         // The Ctrl+S filter comes first, with a text cursor while it's being typed.
@@ -449,13 +429,13 @@ fn pane_ui(ui: &mut egui::Ui, pane: &mut Pane, idx: usize, active: bool, keys: b
             let r = ui.painter().text(
                 pos2(x, foot_rect.center().y),
                 Align2::LEFT_CENTER,
-                format!("Filter: {}{typing}", pane.filter),
+                format!("{}{typing}", tr!("footer-filter", text = &pane.filter)),
                 small.clone(),
                 theme::c().accent,
             );
             x = r.right() + 14.0;
         }
-        let hidden = if pane.filter.is_empty() { hidden } else { "   (Esc shows all)" };
+        let hidden = if pane.filter.is_empty() { hidden } else { format!("   {}", tr!("footer-esc-shows-all")) };
         ui.painter().text(
             pos2(x, foot_rect.center().y),
             Align2::LEFT_CENTER,
@@ -473,7 +453,7 @@ fn pane_ui(ui: &mut egui::Ui, pane: &mut Pane, idx: usize, active: bool, keys: b
     let incoming = resp.response.dnd_hover_payload::<DragPayload>().is_some_and(|p| from_other(&p))
         || (resp.response.contains_pointer() && ui.input(|i| !i.raw.hovered_files.is_empty()));
     if incoming && pane.archive.is_none() {
-        ui.painter().rect_stroke(resp.response.rect, 4.0, Stroke::new(2.0_f32, theme::c().accent), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(resp.response.rect, 0.0, Stroke::new(2.0_f32, theme::c().accent), egui::StrokeKind::Inside);
     }
     if let Some(p) = resp.response.dnd_release_payload::<DragPayload>().filter(|p| from_other(p)) {
         let mv = ui.input(|i| i.modifiers.shift);
@@ -513,7 +493,7 @@ fn home_dir() -> Option<&'static Path> {
 /// The clickable folder path at the top of a pane (Ctrl+L to type one).
 fn path_bar(ui: &mut egui::Ui, pane: &mut Pane, idx: usize, active: bool, bookmarked: bool, w: f32, actions: &mut Vec<Action>) {
     let (bar_rect, _) = ui.allocate_exact_size(vec2(w, 30.0), Sense::hover());
-    ui.painter().rect_filled(bar_rect, 4.0, theme::c().header);
+    ui.painter().rect_filled(bar_rect, 0.0, theme::c().header);
     let mut bar = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(bar_rect.shrink2(vec2(8.0, 3.0)))
@@ -534,15 +514,19 @@ fn path_bar(ui: &mut egui::Ui, pane: &mut Pane, idx: usize, active: bool, bookma
     }
     if let Some(r) = &pane.results {
         let n = pane.entries.iter().filter(|e| !e.is_up()).count();
-        let text = egui::RichText::new(format!("🔍  Search results for “{}” in {}  ·  {}", r.query, crate::app::tilde(&r.root), plural(n, "item")))
+        let text = egui::RichText::new(format!("🔍  {}", tr!("results-title", text = &r.query, folder = crate::app::tilde(&r.root), count = n)))
             .color(if active { theme::c().text } else { theme::c().dim });
-        let b = bar.add(egui::Button::new(text).frame(false)).on_hover_text("Back to the folder (Backspace)");
+        let b = bar.add(egui::Button::new(text).frame(false)).on_hover_text(tr!("results-back"));
         if b.clicked() {
             actions.push(Action::Navigate(idx, r.root.clone()));
         }
         return;
     }
-    egui::ScrollArea::horizontal()
+    // The start of a long path scrolls out of sight; hovering shows all of it.
+    let cut_id = egui::Id::unique(("crumbs_cut", idx));
+    let cut = ui.ctx().data(|d| d.get_temp::<bool>(cut_id)).unwrap_or(false);
+    let whole = crate::app::tilde(&pane.path);
+    let out = egui::ScrollArea::horizontal()
         .id_salt(("crumbs", idx))
         .stick_to_right(true)
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
@@ -569,7 +553,9 @@ fn path_bar(ui: &mut egui::Ui, pane: &mut Pane, idx: usize, active: bool, bookma
                     if last {
                         text = text.strong();
                     }
-                    if ui.add(egui::Button::new(text).frame(false)).clicked() {
+                    let b = ui.add(egui::Button::new(text).frame(false));
+                    let b = if cut { b.on_hover_text(&whole) } else { b };
+                    if b.clicked() {
                         actions.push(Action::Navigate(idx, p.clone()));
                     }
                     if !last && i > 0 {
@@ -578,10 +564,34 @@ fn path_bar(ui: &mut egui::Ui, pane: &mut Pane, idx: usize, active: bool, bookma
                 }
                 if bookmarked {
                     ui.add_space(6.0);
-                    ui.label(egui::RichText::new("★").color(theme::c().selected)).on_hover_text("Bookmarked");
+                    ui.label(egui::RichText::new("★").color(theme::c().selected)).on_hover_text(tr!("bookmarked"));
                 }
             });
         });
+    let cut_now = out.content_size.x > out.inner_rect.width() + 0.5;
+    if cut_now != cut {
+        ui.ctx().data_mut(|d| d.insert_temp(cut_id, cut_now));
+    }
+}
+
+/// A file row's tooltip: kind, size, date, and where a link points.
+fn file_tip(e: &crate::pane::Entry, whole_name: bool, in_archive: bool) -> String {
+    let mut lines = Vec::new();
+    if whole_name {
+        lines.push(e.name.clone());
+    }
+    let kind = crate::quickview::kind(&e.path, e.is_dir);
+    lines.push(if e.is_dir { kind } else { format!("{kind}, {}", human_size(e.size)) });
+    if let Some(t) = e.modified {
+        let dt: chrono::DateTime<chrono::Local> = t.into();
+        lines.push(tr!("tip-modified", date = dt.format("%Y-%m-%d %H:%M").to_string()));
+    }
+    if e.is_symlink && !in_archive {
+        if let Ok(to) = std::fs::read_link(&e.path) {
+            lines.push(tr!("tip-link", target = to.display().to_string()));
+        }
+    }
+    lines.join("\n")
 }
 
 /// The right-click menu of a file or folder (also Shift+Enter), as command IDs and
@@ -589,39 +599,40 @@ fn path_bar(ui: &mut egui::Ui, pane: &mut Pane, idx: usize, active: bool, bookma
 pub(crate) fn row_menu(name: &str, is_dir: bool, in_archive: bool) -> Vec<(&'static str, String)> {
     let mut items = Vec::new();
     if is_dir {
-        items.push(("open", "Open".to_string()));
+        items.push(("open", tr!("menu-open")));
     } else if !in_archive && crate::archive::is_archive(std::path::Path::new(name)) {
         // Enter steps inside; the archive app is one item further down.
-        items.push(("open", "Open (browse inside)".to_string()));
-        let app = crate::open_with::default_app(name, false).map_or_else(|| "the system's app".to_string(), |a| a.name.clone());
-        items.push(("open_external", format!("Open ({app})")));
+        items.push(("open", tr!("menu-open-inside")));
+        let app = crate::open_with::default_app(name, false).map_or_else(|| tr!("menu-system-app"), |a| a.name.clone());
+        items.push(("open_external", tr!("menu-open-in", app = &app)));
     } else {
-        items.push(("open", crate::open_with::default_app(name, false).map_or_else(|| "Open".to_string(), |a| format!("Open ({})", a.name))));
+        items.push(("open", crate::open_with::default_app(name, false).map_or_else(|| tr!("menu-open"), |a| tr!("menu-open-in", app = &a.name))));
     }
-    items.extend(ROW_MENU.iter().map(|&(id, t)| (id, t.to_string())));
+    items.extend(ROW_MENU.iter().map(|&(id, t)| (id, tr(t))));
     if !is_dir {
-        items.push(("checksum", "Checksum".to_string()));
+        items.push(("checksum", tr!("menu-checksum")));
     }
-    items.push(("properties", "Properties…".to_string()));
+    items.push(("properties", tr!("menu-properties")));
     items
 }
 
+/// Command IDs and their text keys.
 const ROW_MENU: &[(&str, &str)] = &[
-    ("open_with", "Open with…"),
-    ("edit", "Edit"),
-    ("rename", "Rename…"),
-    ("copy_in_place", "Copy here as…"),
-    ("copy", "Copy to other pane…"),
-    ("move", "Move to other pane…"),
-    ("clip_copy", "Copy"),
-    ("clip_cut", "Cut"),
-    ("clip_paste", "Paste here"),
-    ("copy_path", "Copy path"),
-    ("drag_out", "Drag to another app…"),
-    ("pack", "Pack (compress)…"),
-    ("unpack", "Unpack…"),
-    ("folder_size", "Calculate size"),
-    ("delete", "Move to trash"),
+    ("open_with", "menu-open-with"),
+    ("edit", "menu-edit"),
+    ("rename", "menu-rename"),
+    ("copy_in_place", "menu-copy-in-place"),
+    ("copy", "menu-copy"),
+    ("move", "menu-move"),
+    ("clip_copy", "menu-clip-copy"),
+    ("clip_cut", "menu-clip-cut"),
+    ("clip_paste", "menu-clip-paste"),
+    ("copy_path", "menu-copy-path"),
+    ("drag_out", "menu-drag-out"),
+    ("pack", "menu-pack"),
+    ("unpack", "menu-unpack"),
+    ("folder_size", "menu-folder-size"),
+    ("delete", "menu-delete"),
 ];
 
 #[allow(clippy::too_many_arguments)]
@@ -645,12 +656,18 @@ fn row_ui(
     if let Some(stripe) = theme::c().stripe.filter(|_| i % 2 == 1) {
         painter.rect_filled(rect, 0.0, stripe);
     }
+    // On a bright bar (see `Theme::cursor_text`) the text goes dark, except a
+    // selected item's, which keeps the selection colour.
+    let bright_bar = i == pane.cursor && active && theme::c().cursor_text.is_some();
     if i == pane.cursor {
-        painter.rect_filled(bg, 3.0, if active { theme::c().cursor } else { theme::c().cursor_inactive });
+        painter.rect_filled(bg, 0.0, if active { theme::c().cursor } else { theme::c().cursor_inactive });
+        if active && selected && theme::c().cursor_frame {
+            painter.rect_stroke(bg, 0.0, Stroke::new(2.0_f32, theme::c().selected), egui::StrokeKind::Inside);
+        }
     } else if selected {
-        painter.rect_filled(bg, 3.0, theme::c().selected.gamma_multiply(0.12));
+        painter.rect_filled(bg, 0.0, theme::c().selected.gamma_multiply(0.12));
     } else if r.hovered() {
-        painter.rect_filled(bg, 3.0, theme::c().text.gamma_multiply(0.05));
+        painter.rect_filled(bg, 0.0, theme::c().text.gamma_multiply(0.05));
     }
     let kind = || crate::filetypes::category(&e.name, e.executable).and_then(theme::file_color);
     let color = if selected {
@@ -662,6 +679,8 @@ fn row_ui(
     } else {
         kind().unwrap_or(theme::c().text)
     };
+    let dim = if bright_bar { theme::on_bar(theme::c().dim) } else { theme::c().dim };
+    let color = if bright_bar && !selected { theme::on_bar(color) } else { color };
     let y = rect.center().y;
     let (c_name, c_size, c_date) = columns(rect, widths);
     match theme::icon_font(ui.ctx(), font.size) {
@@ -677,14 +696,21 @@ fn row_ui(
     let suffix = if e.is_symlink { " ↗" } else { "" };
     let (shown, truncated) = fit_name(ui, &e.name, suffix, e.is_dir, c_name.right() - name_x - 4.0, font);
     painter.with_clip_rect(c_name).text(pos2(name_x, y), Align2::LEFT_CENTER, shown, font.clone(), color);
-    let r = if truncated { r.on_hover_text(&e.name) } else { r };
+    // What it is, in short (the whole name too, when it doesn't fit).
+    let r = if e.is_up() {
+        r
+    } else {
+        r.on_hover_ui(|ui| {
+            ui.label(file_tip(e, truncated, pane.archive.is_some()));
+        })
+    };
     if !e.is_dir {
-        painter.with_clip_rect(c_size).text(pos2(c_size.right() - 4.0, y), Align2::RIGHT_CENTER, human_size(e.size), small.clone(), theme::c().dim);
+        painter.with_clip_rect(c_size).text(pos2(c_size.right() - 4.0, y), Align2::RIGHT_CENTER, human_size(e.size), small.clone(), dim);
     }
     if let Some(t) = e.modified {
         let dt: chrono::DateTime<chrono::Local> = t.into();
         let s = dt.format(widths.date_format).to_string();
-        painter.with_clip_rect(c_date).text(pos2(c_date.right() - 4.0, y), Align2::RIGHT_CENTER, s, small.clone(), theme::c().dim);
+        painter.with_clip_rect(c_date).text(pos2(c_date.right() - 4.0, y), Align2::RIGHT_CENTER, s, small.clone(), dim);
     }
 
     // Dragging a selected row takes the whole selection; any other row goes alone.
@@ -698,7 +724,7 @@ fn row_ui(
     if e.is_dir {
         let into_itself = |p: &DragPayload| p.paths.contains(&e.path);
         if r.dnd_hover_payload::<DragPayload>().is_some_and(|p| !into_itself(&p)) {
-            painter.rect_stroke(bg, 3.0, Stroke::new(2.0_f32, theme::c().accent), egui::StrokeKind::Inside);
+            painter.rect_stroke(bg, 0.0, Stroke::new(2.0_f32, theme::c().accent), egui::StrokeKind::Inside);
         }
         if let Some(p) = r.dnd_release_payload::<DragPayload>().filter(|p| !into_itself(p)) {
             let mv = ui.input(|i| i.modifiers.shift);
@@ -874,7 +900,7 @@ fn column_handles(ui: &mut egui::Ui, head: egui::Rect, cols: &(egui::Rect, egui:
                 set.date = None;
             }
         }
-        let _ = r.on_hover_text_at_pointer("Drag to resize. Double-click: fit to the text.\nCtrl+double-click: reset all columns and the panes.");
+        let _ = r.on_hover_text_at_pointer(tr!("column-edge-tip"));
     }
 }
 
@@ -888,39 +914,40 @@ fn columns(rect: egui::Rect, w: &ColWidths) -> (egui::Rect, egui::Rect, egui::Re
     (name, size, date)
 }
 
-/// Short names for the function-key bar (other commands use their title).
-fn short_label(id: &str) -> Option<&'static str> {
-    Some(match id {
-        "help" => "Help",
-        "about" => "About",
-        "rename" => "Rename",
-        "view" => "View",
-        "edit" => "Edit",
-        "copy" => "Copy",
-        "move" => "Move",
-        "new_folder" => "New folder",
-        "new_file" => "New file",
-        "delete" => "Trash",
-        "delete_permanently" => "Delete",
-        "pack" => "Pack",
-        "unpack" => "Unpack",
-        "places_left" => "Left drive",
-        "places_right" => "Right drive",
-        "open_terminal" => "Terminal",
-        "quit" => "Quit",
-        "appearance" => "Appearance",
-        "sort_name" => "Sort: name",
-        "sort_extension" => "Sort: type",
-        "sort_modified" => "Sort: date",
-        "sort_size" => "Sort: size",
-        "then_sort_name" => "Then: name",
-        "then_sort_extension" => "Then: type",
-        "then_sort_modified" => "Then: date",
-        "then_sort_size" => "Then: size",
-        "compare" => "Compare",
-        "copy_in_place" => "Copy as",
-        _ => return None,
-    })
+/// Short names for the function-key bar (other commands use their title):
+/// `keybar-<id>` in lang/en.ftl.
+fn short_label(id: &str) -> Option<String> {
+    const SHORT: &[&str] = &[
+        "help",
+        "about",
+        "rename",
+        "view",
+        "edit",
+        "copy",
+        "move",
+        "new_folder",
+        "new_file",
+        "delete",
+        "delete_permanently",
+        "pack",
+        "unpack",
+        "places_left",
+        "places_right",
+        "open_terminal",
+        "quit",
+        "appearance",
+        "sort_name",
+        "sort_extension",
+        "sort_modified",
+        "sort_size",
+        "then_sort_name",
+        "then_sort_extension",
+        "then_sort_modified",
+        "then_sort_size",
+        "compare",
+        "copy_in_place",
+    ];
+    SHORT.contains(&id).then(|| crate::i18n::tr(&format!("keybar-{}", id.replace('_', "-"))))
 }
 
 #[cfg(test)]

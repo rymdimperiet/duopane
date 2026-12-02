@@ -35,6 +35,8 @@ egui_extras = { version = "0.37", default-features = false, features = ["file", 
 fontdb = "0.24"
 ignore = "0.4"
 kamadak-exif = "0.6"
+fluent-bundle = "0.16"
+unic-langid = "0.9"
 
 [target.'cfg(unix)'.dependencies]
 # Free space for the drive menu (statvfs); already comes with the other crates.
@@ -54,3 +56,6 @@ winit = "0.30"
 opt-level = 3
 lto = "thin"
 strip = true
+
+[dev-dependencies]
+fluent-syntax = "0.12"

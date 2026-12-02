@@ -6,6 +6,7 @@
 //! Everything is read on a background thread, after the cursor has rested a
 //! moment, so scrolling through a folder never stalls.
 
+use crate::i18n::tr;
 use crate::pane::{human_size, Entry};
 use crate::theme;
 use eframe::egui::{self, vec2, Color32, ColorImage, Stroke};
@@ -138,31 +139,31 @@ impl QuickView {
     fn size_line(&self) -> Option<String> {
         let Some(Target::Disk { path, up: false }) = &self.target else { return None };
         let fmt = |(f, d, b): (u64, u64, u64)| {
-            format!("{} ({})  ·  {} files, {} folders", human_size(b), bytes(b), group(f), group(d))
+            format!("{} ({})    {}", human_size(b), bytes(b), files_and_folders(f, d))
         };
         if let Some(t) = self.sizes.get(path) {
             return Some(fmt(*t));
         }
         let c = self.count.as_ref().filter(|c| &c.path == path)?;
         let now = (c.files.load(Ordering::Relaxed), c.dirs.load(Ordering::Relaxed), c.bytes.load(Ordering::Relaxed));
-        Some(format!("Counting…  {}", fmt(now)))
+        Some(format!("{}  {}", tr!("qv-counting"), fmt(now)))
     }
 
     /// Draws the panel in place of a pane.
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         let th = theme::c();
-        let frame = egui::Frame::default().fill(th.pane).stroke(Stroke::new(1.0_f32, th.border)).corner_radius(4.0);
+        let frame = egui::Frame::default().fill(th.pane).stroke(Stroke::new(1.0_f32, th.border));
         frame.show(ui, |ui| {
             let full = ui.available_size();
             ui.set_min_size(full);
             let (bar, _) = ui.allocate_exact_size(vec2(full.x, 30.0), egui::Sense::hover());
-            ui.painter().rect_filled(bar, 4.0, th.header);
+            ui.painter().rect_filled(bar, 0.0, th.header);
             let title = match &self.info {
-                Some(i) if self.started && self.rx.is_none() => format!("Quick view  ·  {}", i.name),
-                _ => "Quick view".into(),
+                Some(i) if self.started && self.rx.is_none() => format!("{}    {}", tr!("qv-title"), i.name),
+                _ => tr!("qv-title"),
             };
             ui.painter().text(bar.left_center() + vec2(10.0, 0.0), egui::Align2::LEFT_CENTER, title, egui::TextStyle::Body.resolve(ui.style()), th.text);
-            ui.painter().text(bar.right_center() - vec2(10.0, 0.0), egui::Align2::RIGHT_CENTER, "Ctrl+Q closes", egui::TextStyle::Small.resolve(ui.style()), th.dim);
+            ui.painter().text(bar.right_center() - vec2(10.0, 0.0), egui::Align2::RIGHT_CENTER, tr!("qv-closes"), egui::TextStyle::Small.resolve(ui.style()), th.dim);
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
@@ -179,7 +180,7 @@ impl QuickView {
     fn body(&self, ui: &mut egui::Ui) {
         let th = theme::c();
         if self.target.is_none() {
-            ui.label(egui::RichText::new("Nothing under the cursor").color(th.dim));
+            ui.label(egui::RichText::new(tr!("qv-nothing")).color(th.dim));
             return;
         }
         // Still on the previous item's details while the new ones load: dim them.
@@ -210,7 +211,7 @@ impl QuickView {
                 }
                 if i == 0 && info.is_dir {
                     if let Some(line) = self.size_line() {
-                        ui.label(egui::RichText::new("Total size").color(th.dim));
+                        ui.label(egui::RichText::new(tr!("qv-total-size")).color(th.dim));
                         ui.label(egui::RichText::new(line).color(value_color));
                         ui.end_row();
                     }
@@ -219,9 +220,9 @@ impl QuickView {
         }
         if let Some(text) = &info.text {
             ui.add_space(12.0);
-            ui.label(egui::RichText::new("Beginning").color(th.accent).strong());
+            ui.label(egui::RichText::new(tr!("qv-beginning")).color(th.accent).strong());
             ui.add_space(4.0);
-            egui::Frame::default().fill(th.bg).inner_margin(8.0).corner_radius(3.0).show(ui, |ui| {
+            egui::Frame::default().fill(th.bg).inner_margin(8.0).show(ui, |ui| {
                 ui.add(egui::Label::new(egui::RichText::new(text).monospace().color(value_color)).wrap());
             });
         }
@@ -281,15 +282,15 @@ fn count_folder(path: PathBuf) -> FolderCount {
 fn gather(t: &Target) -> Info {
     match t {
         Target::InArchive { archive, entry } => {
-            let mut rows = vec![("Kind".to_string(), kind(Path::new(&entry.name), entry.is_dir))];
+            let mut rows = vec![(tr!("qv-kind"), kind(Path::new(&entry.name), entry.is_dir))];
             if !entry.is_dir {
-                rows.push(("Size".into(), format!("{} ({})", human_size(entry.size), bytes(entry.size))));
+                rows.push((tr!("qv-size"), format!("{} ({})", human_size(entry.size), bytes(entry.size))));
             }
             if let Some(m) = entry.modified {
-                rows.push(("Modified".into(), when(m)));
+                rows.push((tr!("qv-modified"), when(m)));
             }
-            rows.push(("Inside".into(), crate::app::tilde(archive)));
-            Info { name: entry.name.clone(), sections: vec![("General".into(), rows)], is_dir: entry.is_dir, ..Default::default() }
+            rows.push((tr!("qv-inside"), crate::app::tilde(archive)));
+            Info { name: entry.name.clone(), sections: vec![(tr!("qv-general"), rows)], is_dir: entry.is_dir, ..Default::default() }
         }
         Target::Disk { path, .. } => gather_disk(path),
     }
@@ -320,17 +321,17 @@ fn gather_disk(path: &Path) -> Info {
 pub(crate) fn general(path: &Path) -> Info {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
     let Ok(lmeta) = std::fs::symlink_metadata(path) else {
-        return Info { name, sections: vec![("General".into(), vec![("".into(), "Can't be read (gone, or no permission)".into())])], ..Default::default() };
+        return Info { name, sections: vec![(tr!("qv-general"), vec![("".into(), tr!("qv-unreadable"))])], ..Default::default() };
     };
     let link = lmeta.file_type().is_symlink().then(|| std::fs::read_link(path).ok()).flatten();
     let meta = if link.is_some() { std::fs::metadata(path).unwrap_or(lmeta) } else { lmeta };
     let is_dir = meta.is_dir();
     let mut info = Info { name, is_dir, ..Default::default() };
 
-    let mut general = vec![("Kind".to_string(), kind(path, is_dir))];
-    general.push(("Where".into(), path.parent().map(crate::app::tilde).unwrap_or_default()));
+    let mut general = vec![(tr!("qv-kind"), kind(path, is_dir))];
+    general.push((tr!("qv-where"), path.parent().map(crate::app::tilde).unwrap_or_default()));
     if let Some(l) = &link {
-        general.push(("Link to".into(), l.display().to_string()));
+        general.push((tr!("qv-link-to"), l.display().to_string()));
     }
     if is_dir {
         if let Ok(rd) = std::fs::read_dir(path) {
@@ -342,27 +343,27 @@ pub(crate) fn general(path: &Path) -> Info {
                     files += 1;
                 }
             }
-            general.push(("Contains".into(), format!("{} files, {} folders", group(files), group(dirs))));
+            general.push((tr!("qv-contains"), files_and_folders(files, dirs)));
         }
     } else {
-        general.push(("Size".into(), format!("{} ({})", human_size(meta.len()), bytes(meta.len()))));
+        general.push((tr!("qv-size"), format!("{} ({})", human_size(meta.len()), bytes(meta.len()))));
     }
     if let Ok(t) = meta.modified() {
-        general.push(("Modified".into(), when(t)));
+        general.push((tr!("qv-modified"), when(t)));
     }
     if let Ok(t) = meta.created() {
-        general.push(("Created".into(), when(t)));
+        general.push((tr!("qv-created"), when(t)));
     }
     if let Ok(t) = meta.accessed() {
-        general.push(("Accessed".into(), when(t)));
+        general.push((tr!("qv-accessed"), when(t)));
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        general.push(("Permissions".into(), permissions(meta.mode(), is_dir)));
-        general.push(("Owner".into(), format!("{}  ·  group {}", user_name(meta.uid()), group_name(meta.gid()))));
+        general.push((tr!("qv-permissions"), permissions(meta.mode(), is_dir)));
+        general.push((tr!("qv-owner"), tr!("qv-owner-group", user = user_name(meta.uid()), group = group_name(meta.gid()))));
     }
-    info.sections.push(("General".into(), general));
+    info.sections.push((tr!("qv-general"), general));
     info
 }
 
@@ -387,7 +388,7 @@ fn picture_details(path: &Path, info: &mut Info) {
     use image::ImageDecoder;
     let mut rows = Vec::new();
     if let Ok((w, h)) = image::image_dimensions(path) {
-        rows.push(("Dimensions".into(), format!("{w} × {h} pixels ({:.1} megapixels)", w as f64 * h as f64 / 1e6)));
+        rows.push((tr!("qv-dimensions"), tr!("qv-pixels", width = w, height = h, megapixels = format!("{:.1}", w as f64 * h as f64 / 1e6))));
     }
     let decoded = image::ImageReader::open(path).ok().and_then(|r| r.with_guessed_format().ok()).and_then(|r| r.into_decoder().ok()).and_then(|mut d| {
         let o = d.orientation().ok();
@@ -399,11 +400,11 @@ fn picture_details(path: &Path, info: &mut Info) {
     });
     info.picture = decoded.map(thumbnail);
     if !rows.is_empty() {
-        info.sections.push(("Picture".into(), rows));
+        info.sections.push((tr!("qv-picture"), rows));
     }
     let exif = exif_rows(path);
     if !exif.is_empty() {
-        info.sections.push(("Camera".into(), exif));
+        info.sections.push((tr!("qv-camera"), exif));
     }
 }
 
@@ -416,21 +417,21 @@ fn exif_rows(path: &Path) -> Vec<(String, String)> {
     let mut rows = Vec::new();
     let camera = [get(Tag::Make), get(Tag::Model)].into_iter().flatten().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
     if !camera.is_empty() {
-        rows.push(("Camera".into(), camera));
+        rows.push((tr!("qv-camera"), camera));
     }
     for (tag, label) in [
-        (Tag::LensModel, "Lens"),
-        (Tag::DateTimeOriginal, "Taken"),
-        (Tag::ExposureTime, "Exposure"),
-        (Tag::FNumber, "Aperture"),
-        (Tag::PhotographicSensitivity, "ISO"),
-        (Tag::FocalLength, "Focal length"),
-        (Tag::FocalLengthIn35mmFilm, "35 mm equivalent"),
-        (Tag::Flash, "Flash"),
-        (Tag::Software, "Software"),
+        (Tag::LensModel, "qv-lens"),
+        (Tag::DateTimeOriginal, "qv-taken"),
+        (Tag::ExposureTime, "qv-exposure"),
+        (Tag::FNumber, "qv-aperture"),
+        (Tag::PhotographicSensitivity, "qv-iso"),
+        (Tag::FocalLength, "qv-focal-length"),
+        (Tag::FocalLengthIn35mmFilm, "qv-35-mm-equivalent"),
+        (Tag::Flash, "qv-flash"),
+        (Tag::Software, "qv-software"),
     ] {
         if let Some(v) = get(tag).filter(|v| !v.is_empty()) {
-            rows.push((label.into(), v));
+            rows.push((tr(label), v));
         }
     }
     let coord = |tag, reference| -> Option<f64> {
@@ -441,29 +442,29 @@ fn exif_rows(path: &Path) -> Vec<(String, String)> {
         Some(if r.starts_with('S') || r.starts_with('W') { -deg } else { deg })
     };
     if let (Some(lat), Some(lon)) = (coord(Tag::GPSLatitude, Tag::GPSLatitudeRef), coord(Tag::GPSLongitude, Tag::GPSLongitudeRef)) {
-        rows.push(("Location".into(), format!("{lat:.5}, {lon:.5}")));
+        rows.push((tr!("qv-location"), format!("{lat:.5}, {lon:.5}")));
     }
     rows
 }
 
 fn media_details(path: &Path, info: &mut Info) {
     let Some(m) = crate::media::probe(path) else {
-        info.sections.push(("Media".into(), vec![("".into(), "Install ffmpeg (ffprobe) to see length and tags".into())]));
+        info.sections.push((tr!("qv-media"), vec![("".into(), tr!("qv-needs-ffprobe"))]));
         return;
     };
     let mut rows = Vec::new();
     if let Some(d) = m.duration {
-        rows.push(("Length".into(), crate::media::fmt_time(d)));
+        rows.push((tr!("qv-length"), crate::media::fmt_time(d)));
     }
     if m.has_video {
-        rows.push(("Picture".into(), format!("{} × {}", m.width, m.height)));
+        rows.push((tr!("qv-picture"), format!("{} × {}", m.width, m.height)));
     }
     if !m.summary.is_empty() {
-        rows.push(("Format".into(), m.summary.clone()));
+        rows.push((tr!("qv-format"), m.summary.clone()));
     }
-    info.sections.push((if m.has_video { "Video" } else { "Audio" }.into(), rows));
+    info.sections.push((if m.has_video { tr!("qv-video") } else { tr!("qv-audio") }, rows));
     if !m.tags.is_empty() {
-        info.sections.push(("Tags".into(), m.tags.clone()));
+        info.sections.push((tr!("qv-tags"), m.tags.clone()));
     }
     // A cover for music; a frame a little way in for video.
     let picture = if m.has_video {
@@ -486,7 +487,7 @@ fn media_details(path: &Path, info: &mut Info) {
 
 fn pdf_details(path: &Path, info: &mut Info) {
     let Ok(out) = std::process::Command::new("pdfinfo").arg(path).output() else {
-        info.sections.push(("PDF".into(), vec![("".into(), "Install poppler (pdfinfo) to see pages and title".into())]));
+        info.sections.push((tr!("qv-pdf"), vec![("".into(), tr!("qv-needs-pdfinfo"))]));
         return;
     };
     let text = String::from_utf8_lossy(&out.stdout);
@@ -494,10 +495,18 @@ fn pdf_details(path: &Path, info: &mut Info) {
         .lines()
         .filter_map(|l| l.split_once(':'))
         .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
-        .filter(|(k, v)| !v.is_empty() && ["Title", "Author", "Subject", "Creator", "Producer", "Pages", "Page size", "PDF version", "Encrypted"].contains(&k.as_str()))
+        .filter_map(|(k, v)| {
+            // pdfinfo's own names, and how they're shown.
+            const SHOWN: [(&str, &str); 9] = [
+                ("Title", "qv-pdf-title"), ("Author", "qv-pdf-author"), ("Subject", "qv-pdf-subject"), ("Creator", "qv-pdf-creator"), ("Producer", "qv-pdf-producer"),
+                ("Pages", "qv-pdf-pages"), ("Page size", "qv-pdf-page-size"), ("PDF version", "qv-pdf-version"), ("Encrypted", "qv-pdf-encrypted"),
+            ];
+            let (_, label) = SHOWN.iter().find(|(name, _)| *name == k)?;
+            (!v.is_empty()).then(|| (tr(label), v))
+        })
         .collect();
     if !rows.is_empty() {
-        info.sections.push(("PDF".into(), rows));
+        info.sections.push((tr!("qv-pdf"), rows));
     }
 }
 
@@ -508,14 +517,14 @@ fn archive_details(path: &Path, info: &mut Info) {
             let dirs = idx.entries.iter().filter(|e| e.is_dir).count() as u64;
             let size: u64 = idx.entries.iter().filter(|e| !e.is_dir).map(|e| e.size).sum();
             vec![
-                ("Contains".into(), format!("{} files, {} folders", group(files), group(dirs))),
-                ("Unpacked".into(), format!("{} ({})", human_size(size), bytes(size))),
-                ("".into(), "Enter opens it like a folder".into()),
+                (tr!("qv-contains"), files_and_folders(files, dirs)),
+                (tr!("qv-unpacked"), format!("{} ({})", human_size(size), bytes(size))),
+                ("".into(), tr!("qv-archive-enter")),
             ]
         }
         Err(e) => vec![("".into(), e)],
     };
-    info.sections.push(("Archive".into(), rows));
+    info.sections.push((tr!("qv-archive"), rows));
 }
 
 /// The first lines of a text file (None for anything that isn't text).
@@ -540,53 +549,58 @@ fn text_start(path: &Path) -> Option<String> {
 // ----- small helpers --------------------------------------------------------------
 
 /// What kind of thing it is, from its name ("JPEG picture", "Folder"…).
-fn kind(path: &Path, is_dir: bool) -> String {
+pub(crate) fn kind(path: &Path, is_dir: bool) -> String {
     if is_dir {
-        return "Folder".into();
+        return tr!("type-folder");
     }
     let ext = crate::lister_load::ext(path);
     let k = match ext.as_str() {
-        "jpg" | "jpeg" => "JPEG picture",
-        "png" => "PNG picture",
-        "gif" => "GIF picture",
-        "webp" => "WebP picture",
-        "svg" => "SVG drawing",
-        "tif" | "tiff" => "TIFF picture",
-        "bmp" => "BMP picture",
-        "heic" | "heif" => "HEIF picture",
-        "mp3" => "MP3 audio",
-        "flac" => "FLAC audio",
-        "ogg" | "opus" => "Ogg audio",
-        "wav" => "WAV audio",
-        "m4a" | "aac" => "AAC audio",
-        "mp4" | "m4v" => "MP4 video",
-        "mkv" => "Matroska video",
-        "webm" => "WebM video",
-        "avi" => "AVI video",
-        "mov" => "QuickTime video",
-        "pdf" => "PDF document",
-        "md" => "Markdown text",
-        "txt" => "Plain text",
-        "odt" | "docx" | "doc" => "Text document",
-        "ods" | "xlsx" | "xls" => "Spreadsheet",
-        "odp" | "pptx" | "ppt" => "Presentation",
-        "zip" => "ZIP archive",
-        "gz" | "tgz" => "Gzip archive",
-        "tar" => "Tar archive",
-        "iso" => "Disc image",
-        "rs" => "Rust source",
-        "py" => "Python script",
-        "sh" => "Shell script",
-        "html" | "htm" => "Web page",
-        "css" => "Style sheet",
-        "js" => "JavaScript",
-        "json" => "JSON data",
-        "toml" | "yaml" | "yml" | "ini" | "conf" => "Settings file",
-        "ttf" | "otf" | "woff" | "woff2" => "Font",
-        "" => "File",
-        _ => return format!("{} file", ext.to_uppercase()),
+        "jpg" | "jpeg" => "type-jpeg-picture",
+        "png" => "type-png-picture",
+        "gif" => "type-gif-picture",
+        "webp" => "type-webp-picture",
+        "svg" => "type-svg-drawing",
+        "tif" | "tiff" => "type-tiff-picture",
+        "bmp" => "type-bmp-picture",
+        "heic" | "heif" => "type-heif-picture",
+        "mp3" => "type-mp3-audio",
+        "flac" => "type-flac-audio",
+        "ogg" | "opus" => "type-ogg-audio",
+        "wav" => "type-wav-audio",
+        "m4a" | "aac" => "type-aac-audio",
+        "mp4" | "m4v" => "type-mp4-video",
+        "mkv" => "type-matroska-video",
+        "webm" => "type-webm-video",
+        "avi" => "type-avi-video",
+        "mov" => "type-quicktime-video",
+        "pdf" => "type-pdf-document",
+        "md" => "type-markdown-text",
+        "txt" => "type-plain-text",
+        "odt" | "docx" | "doc" => "type-text-document",
+        "ods" | "xlsx" | "xls" => "type-spreadsheet",
+        "odp" | "pptx" | "ppt" => "type-presentation",
+        "zip" => "type-zip-archive",
+        "gz" | "tgz" => "type-gzip-archive",
+        "tar" => "type-tar-archive",
+        "iso" => "type-disc-image",
+        "rs" => "type-rust-source",
+        "py" => "type-python-script",
+        "sh" => "type-shell-script",
+        "html" | "htm" => "type-web-page",
+        "css" => "type-style-sheet",
+        "js" => "type-javascript",
+        "json" => "type-json-data",
+        "toml" | "yaml" | "yml" | "ini" | "conf" => "type-settings-file",
+        "ttf" | "otf" | "woff" | "woff2" => "type-font",
+        "" => "type-file",
+        _ => return tr!("type-other", ext = ext.to_uppercase()),
     };
-    k.into()
+    tr(k)
+}
+
+/// "12 files, 3 folders"
+fn files_and_folders(files: u64, dirs: u64) -> String {
+    tr!("qv-files-folders", nfiles = files, files = group(files), ndirs = dirs, dirs = group(dirs))
 }
 
 fn when(t: SystemTime) -> String {
@@ -595,7 +609,7 @@ fn when(t: SystemTime) -> String {
 
 /// 77232 -> "77 232 bytes"
 fn bytes(n: u64) -> String {
-    format!("{} bytes", group(n))
+    tr!("qv-bytes", bytes = group(n))
 }
 
 fn group(n: u64) -> String {
@@ -612,7 +626,7 @@ fn permissions(mode: u32, is_dir: bool) -> String {
         s.push(if bits & 2 != 0 { 'w' } else { '-' });
         s.push(if bits & 1 != 0 { 'x' } else { '-' });
     }
-    let what = if is_dir { "" } else if mode & 0o111 != 0 { "  ·  runnable" } else { "" };
+    let what = if !is_dir && mode & 0o111 != 0 { format!(", {}", tr!("qv-runnable")) } else { String::new() };
     format!("{s} ({:o}){what}", mode & 0o7777)
 }
 
@@ -674,7 +688,7 @@ mod tests {
 
         let folder = gather_disk(&dir.join("sub"));
         assert!(folder.is_dir);
-        assert_eq!(rows(&folder)["Contains"], "1 files, 1 folders");
+        assert_eq!(rows(&folder)["Contains"], "1 file, 1 folder");
 
         let c = count_folder(dir.join("sub"));
         let t = Instant::now();
@@ -690,7 +704,7 @@ mod tests {
     #[test]
     fn permission_text() {
         assert_eq!(permissions(0o100644, false), "rw-r--r-- (644)");
-        assert_eq!(permissions(0o100755, false), "rwxr-xr-x (755)  ·  runnable");
+        assert_eq!(permissions(0o100755, false), "rwxr-xr-x (755), runnable");
         assert_eq!(permissions(0o040755, true), "rwxr-xr-x (755)");
     }
 }

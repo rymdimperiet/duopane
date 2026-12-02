@@ -36,22 +36,22 @@ pub fn check(path: &Path, cancel: &Arc<AtomicBool>) -> Report {
     }
     let hash = match sha256_file(path, cancel) {
         Ok(h) => h,
-        Err(e) => return Report { title: "Checksum".into(), text: format!("Couldn't read {name}: {e}"), hash: None },
+        Err(e) => return Report { title: tr!("checksum-title"), text: tr!("checksum-cant-read", name = &name, error = e.to_string()), hash: None },
     };
-    let mut text = format!("SHA-256 of {name}:\n\n{hash}");
+    let mut text = format!("{}\n\n{hash}", tr!("checksum-of", name = &name));
     match expected_for(dir, &name) {
-        Some((list, want)) if want == hash => text.push_str(&format!("\n\n✓ Matches the checksum in {list}.")),
-        Some((list, want)) => text.push_str(&format!("\n\n✗ Doesn't match the checksum in {list}, which is:\n{want}\nThe file may be damaged or incomplete.")),
+        Some((list, want)) if want == hash => text.push_str(&format!("\n\n✓ {}", tr!("checksum-matches", list = &list))),
+        Some((list, want)) => text.push_str(&format!("\n\n✗ {}", tr!("checksum-differs", list = &list, want = &want))),
         None => {}
     }
-    Report { title: "Checksum".into(), text, hash: Some(hash) }
+    Report { title: tr!("checksum-title"), text, hash: Some(hash) }
 }
 
 fn check_list(path: &Path, name: &str, dir: &Path, cancel: &Arc<AtomicBool>) -> Report {
-    let title = format!("Checking {name}");
+    let title = tr!("checksum-checking", name = &name);
     let content = match std::fs::read_to_string(path) {
         Ok(c) => c,
-        Err(e) => return Report { title, text: format!("Couldn't read {name}: {e}"), hash: None },
+        Err(e) => return Report { title, text: tr!("checksum-cant-read", name = &name, error = e.to_string()), hash: None },
     };
     let mut entries = parse_list(&content);
     // "file.iso.sha256" holding just a hash is about "file.iso".
@@ -61,7 +61,7 @@ fn check_list(path: &Path, name: &str, dir: &Path, cancel: &Arc<AtomicBool>) -> 
         }
     }
     if entries.is_empty() {
-        return Report { title, text: format!("{name} has no SHA-256 checksums in it."), hash: None };
+        return Report { title, text: tr!("checksum-none-in-list", name = &name), hash: None };
     }
     let (mut good, mut bad, mut missing, mut outside) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for (want, file) in entries {
@@ -84,16 +84,16 @@ fn check_list(path: &Path, name: &str, dir: &Path, cancel: &Arc<AtomicBool>) -> 
     }
     let mut text = String::new();
     if !bad.is_empty() {
-        text.push_str(&format!("✗ Don't match (damaged or incomplete):\n  {}\n\n", bad.join("\n  ")));
+        text.push_str(&format!("✗ {}\n  {}\n\n", tr!("checksum-bad"), bad.join("\n  ")));
     }
     if !missing.is_empty() {
-        text.push_str(&format!("Not found or unreadable:\n  {}\n\n", missing.join("\n  ")));
+        text.push_str(&format!("{}\n  {}\n\n", tr!("checksum-missing"), missing.join("\n  ")));
     }
     if !outside.is_empty() {
-        text.push_str(&format!("Skipped, as they're outside this folder:\n  {}\n\n", outside.join("\n  ")));
+        text.push_str(&format!("{}\n  {}\n\n", tr!("checksum-outside"), outside.join("\n  ")));
     }
     if !good.is_empty() {
-        text.push_str(&format!("✓ Match:\n  {}", good.join("\n  ")));
+        text.push_str(&format!("✓ {}\n  {}", tr!("checksum-good"), good.join("\n  ")));
     }
     Report { title, text: text.trim_end().to_string(), hash: None }
 }
@@ -169,7 +169,7 @@ fn sha256_file(path: &Path, cancel: &Arc<AtomicBool>) -> Result<String, String> 
     let mut buf = vec![0u8; 1 << 20];
     loop {
         if cancel.load(Ordering::Relaxed) {
-            return Err("cancelled".into());
+            return Err(tr!("checksum-cancelled"));
         }
         let n = f.read(&mut buf).map_err(|e| e.to_string())?;
         if n == 0 {
@@ -314,7 +314,7 @@ mod tests {
         assert!(r.text.contains("Don't match (damaged or incomplete):\n  b.iso"), "{}", r.text);
         assert!(r.text.contains("Not found or unreadable:\n  gone.iso"), "{}", r.text);
         assert!(r.text.contains("✓ Match:\n  a.iso"), "{}", r.text);
-        assert!(r.text.contains("Skipped, as they're outside this folder:\n  /etc/passwd\n  ../up.iso"), "{}", r.text);
+        assert!(r.text.contains("Skipped (outside this folder):\n  /etc/passwd\n  ../up.iso"), "{}", r.text);
 
         // A list holding just the hash, BSD style lines.
         std::fs::write(dir.join("c.txt"), "abc").unwrap();

@@ -24,8 +24,8 @@ fn run_plugin(p: &ListerPlugin, path: &Path, dark: bool) -> Result<Loaded, Strin
         .spawn()
         .map_err(|e| e.to_string())?;
     // Read output on threads so a chatty command can't block; give up after 30 s.
-    let mut out = child.stdout.take().ok_or("no output")?;
-    let mut err = child.stderr.take().ok_or("no output")?;
+    let mut out = child.stdout.take().ok_or_else(|| tr!("plugin-no-output"))?;
+    let mut err = child.stderr.take().ok_or_else(|| tr!("plugin-no-output"))?;
     let out_t = std::thread::spawn(move || {
         let mut v = Vec::new();
         let _ = out.read_to_end(&mut v);
@@ -44,14 +44,14 @@ fn run_plugin(p: &ListerPlugin, path: &Path, dark: bool) -> Result<Loaded, Strin
         if start.elapsed() > Duration::from_secs(30) {
             let _ = child.kill();
             let _ = child.wait();
-            return Err("took longer than 30 seconds".into());
+            return Err(tr!("plugin-timeout"));
         }
         std::thread::sleep(Duration::from_millis(20));
     };
     let stdout = out_t.join().unwrap_or_default();
     let stderr = err_t.join().unwrap_or_default();
     if !status.success() || stdout.is_empty() {
-        return Err(stderr.lines().next().unwrap_or("the command failed").to_string());
+        return Err(stderr.lines().next().map_or_else(|| tr!("plugin-failed"), str::to_string));
     }
     if p.output.eq_ignore_ascii_case("image") {
         let img = image::load_from_memory(&stdout).map_err(|e| e.to_string())?;
@@ -62,13 +62,14 @@ fn run_plugin(p: &ListerPlugin, path: &Path, dark: bool) -> Result<Loaded, Strin
     }
     let (text, _) = decode_text(&stdout, false);
     let syntax = if p.syntax.is_empty() { "txt" } else { p.syntax.as_str() };
-    Ok(Loaded::Text(make_text(&text, syntax, format!("via plugin “{}”", p.name), dark)))
+    Ok(Loaded::Text(make_text(&text, syntax, tr!("plugin-via", name = &p.name), dark)))
 }
 
 pub const IMAGE_EXT: &[&str] = &["png", "jpg", "jpeg", "gif", "bmp", "ico", "tif", "tiff", "webp", "pnm", "pbm", "pgm", "ppm", "tga", "qoi"];
 pub const AUDIO_EXT: &[&str] = &["mp3", "flac", "ogg", "oga", "opus", "wav", "m4a", "aac", "wma", "aif", "aiff", "ape", "mka", "wv"];
 pub const VIDEO_EXT: &[&str] = &["mp4", "mkv", "webm", "avi", "mov", "m4v", "wmv", "flv", "mpg", "mpeg", "ts", "m2ts", "3gp", "ogv"];
 pub const MARKDOWN_EXT: &[&str] = &["md", "markdown", "mdown", "mkd", "mkdn"];
+const HTML_EXT: &[&str] = &["html", "htm", "xhtml"];
 const DOC_EXT: &[&str] = &["docx", "odt", "rtf"];
 
 /// Text bigger than this is cut off; hex shows up to this much.
@@ -94,8 +95,8 @@ pub struct TextDoc {
 
 pub enum Loaded {
     Text(TextDoc),
-    /// Markdown to show as a formatted page.
-    Markdown(String),
+    /// Markdown to show as a formatted page (`html`: made from a web page).
+    Markdown { text: String, html: bool },
     Hex(Vec<u8>, bool),
     Image(ColorImage, [u32; 2]),
     Pdf { pages: usize },
@@ -115,8 +116,8 @@ pub fn have(tool: &str) -> bool {
 
 pub fn load(path: &Path, mode: Mode, dark: bool, plugins: &[ListerPlugin]) -> Loaded {
     if path.is_dir() {
-        let mut doc = make_text(&folder_tree(path, TREE_HIDDEN.load(std::sync::atomic::Ordering::Relaxed)), "txt", "Ctrl+F finds".into(), dark);
-        doc.kind = "Folder".into();
+        let mut doc = make_text(&folder_tree(path, TREE_HIDDEN.load(std::sync::atomic::Ordering::Relaxed)), "txt", tr!("lister-ctrl-f-finds"), dark);
+        doc.kind = tr!("lister-kind-folder");
         return Loaded::Text(doc);
     }
     let e = ext(path);
@@ -133,13 +134,18 @@ pub fn load(path: &Path, mode: Mode, dark: bool, plugins: &[ListerPlugin]) -> Lo
         }
         if MARKDOWN_EXT.contains(&e.as_str()) {
             if let Ok((bytes, _)) = read_limited(path) {
-                return Loaded::Markdown(decode_text(&bytes, false).0);
+                return Loaded::Markdown { text: decode_text(&bytes, false).0, html: false };
+            }
+        }
+        if HTML_EXT.contains(&e.as_str()) {
+            if let Ok((bytes, _)) = read_limited(path) {
+                return Loaded::Markdown { text: crate::html::to_markdown(&decode_text(&bytes, false).0), html: true };
             }
         }
         if crate::archive::is_archive(path) {
             if let Ok(list) = crate::archive::listing(path) {
-                let mut doc = make_text(&list, "txt", "Alt+F9 unpacks · 3 for hex".into(), dark);
-                doc.kind = "Archive".into();
+                let mut doc = make_text(&list, "txt", tr!("lister-archive-note"), dark);
+                doc.kind = tr!("lister-kind-archive");
                 return Loaded::Text(doc);
             }
         }
@@ -150,13 +156,13 @@ pub fn load(path: &Path, mode: Mode, dark: bool, plugins: &[ListerPlugin]) -> Lo
             if have("pdftoppm") && have("pdfinfo") {
                 return match pdf_pages(path) {
                     Some(pages) => Loaded::Pdf { pages },
-                    None => Loaded::Error("This PDF couldn't be read.".into()),
+                    None => Loaded::Error(tr!("lister-pdf-unreadable")),
                 };
             }
             if have("pdftotext") {
                 return pdf_text(path, dark);
             }
-            return Loaded::Error("PDF preview needs poppler (pdftoppm, pdfinfo). Install it, or press 3 for hex.".into());
+            return Loaded::Error(tr!("lister-pdf-needs-poppler"));
         }
         if AUDIO_EXT.contains(&e.as_str()) {
             return Loaded::Media { video: false };
@@ -167,14 +173,14 @@ pub fn load(path: &Path, mode: Mode, dark: bool, plugins: &[ListerPlugin]) -> Lo
     }
     if mode != Mode::Hex && DOC_EXT.contains(&e.as_str()) {
         match extract_doc(path, &e) {
-            Ok(t) => return Loaded::Text(make_text(&t, "txt", "Text taken from the document".into(), dark)),
+            Ok(t) => return Loaded::Text(make_text(&t, "txt", tr!("lister-text-from-document"), dark)),
             Err(err) if mode == Mode::Text => return Loaded::Error(err),
             Err(_) => {}
         }
     }
     let (bytes, truncated) = match read_limited(path) {
         Ok(x) => x,
-        Err(e) => return Loaded::Error(format!("Can't read the file: {e}")),
+        Err(e) => return Loaded::Error(tr!("lister-cant-read", error = e.to_string())),
     };
     if mode == Mode::Hex || (mode == Mode::Auto && looks_binary(&bytes)) {
         return Loaded::Hex(bytes, truncated);
@@ -182,7 +188,7 @@ pub fn load(path: &Path, mode: Mode, dark: bool, plugins: &[ListerPlugin]) -> Lo
     let (text, enc) = decode_text(&bytes, truncated);
     let mut note = enc.to_string();
     if truncated {
-        note.push_str(" · showing the first 16 MB");
+        note.push_str(&format!(", {}", tr!("lister-first-16-mb")));
     }
     Loaded::Text(make_text(&text, &e, note, dark))
 }
@@ -282,7 +288,7 @@ pub fn folder_tree(root: &Path, hidden: bool) -> String {
                 .filter(|(n, ..)| w.hidden || !n.starts_with('.'))
                 .collect(),
             Err(e) => {
-                w.out.push_str(&format!("{prefix}└── (can't be read: {e})\n"));
+                w.out.push_str(&format!("{prefix}└── ({})\n", tr!("tree-unreadable", error = e.to_string())));
                 return;
             }
         };
@@ -317,13 +323,12 @@ pub fn folder_tree(root: &Path, hidden: bool) -> String {
     let name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| root.display().to_string());
     let mut w = Walk { out: format!("{}/\n", name.trim_end_matches('/')), hidden, dirs: 0, files: 0, bytes: 0, shown: 0, cut: false };
     walk(&mut w, root, "");
-    let plural = |n: u64, word: &str| if n == 1 { format!("1 {word}") } else { format!("{n} {word}s") };
-    w.out.push_str(&format!("\n{}, {}, {}", plural(w.dirs, "folder"), plural(w.files, "file"), crate::pane::human_size(w.bytes)));
+    w.out.push_str(&format!("\n{}, {}, {}", tr!("count-folders", count = w.dirs), tr!("count-files", count = w.files), crate::pane::human_size(w.bytes)));
     if w.cut {
-        w.out.push_str(&format!("  (stopped after {TREE_MAX} entries; there's more)"));
+        w.out.push_str(&format!("  ({})", tr!("tree-stopped", count = TREE_MAX)));
     }
     if !hidden {
-        w.out.push_str("\nHidden files not included (Ctrl+. shows them)");
+        w.out.push_str(&format!("\n{}", tr!("tree-no-hidden")));
     }
     w.out
 }
@@ -338,12 +343,12 @@ pub fn make_text(text: &str, ext: &str, note: String, dark: bool) -> TextDoc {
         .or_else(|| ss.find_syntax_by_first_line(first))
         .unwrap_or_else(|| ss.find_syntax_plain_text());
     let plain = syntax.name == "Plain Text";
-    let kind = if plain { "Text".to_string() } else { syntax.name.clone() };
+    let kind = if plain { tr!("lister-text") } else { syntax.name.clone() };
     if plain || text.len() > HIGHLIGHT_LIMIT {
         let lines = text.lines().map(expand_tabs).collect();
         let mut note = note;
         if !plain {
-            note.push_str(" · too big to colour");
+            note.push_str(&format!(", {}", tr!("lister-too-big-to-colour")));
         }
         return TextDoc { lines, spans: None, kind, note };
     }
@@ -369,9 +374,9 @@ fn load_image(path: &Path) -> Loaded {
     let img = match image::ImageReader::open(path).and_then(|r| r.with_guessed_format()) {
         Ok(r) => match r.decode() {
             Ok(i) => i,
-            Err(e) => return Loaded::Error(format!("Can't show this picture: {e}")),
+            Err(e) => return Loaded::Error(tr!("lister-cant-show-picture", error = e.to_string())),
         },
-        Err(e) => return Loaded::Error(format!("Can't read the picture: {e}")),
+        Err(e) => return Loaded::Error(tr!("lister-cant-read-picture", error = e.to_string())),
     };
     let orig = [img.width(), img.height()];
     // Graphics cards can't hold enormous textures; scale those down for display.
@@ -392,9 +397,9 @@ fn pdf_text(path: &Path, dark: bool) -> Loaded {
     match Command::new("pdftotext").args(["-layout"]).arg(path).arg("-").output() {
         Ok(o) if o.status.success() => {
             let t = String::from_utf8_lossy(&o.stdout).into_owned();
-            Loaded::Text(make_text(&t, "txt", "Text taken from the PDF".into(), dark))
+            Loaded::Text(make_text(&t, "txt", tr!("lister-text-from-pdf"), dark))
         }
-        _ => Loaded::Error("This PDF couldn't be read.".into()),
+        _ => Loaded::Error(tr!("lister-pdf-unreadable")),
     }
 }
 
@@ -428,7 +433,7 @@ fn extract_doc(path: &Path, ext: &str) -> Result<String, String> {
             let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
             Ok(rtf_text(&String::from_utf8_lossy(&bytes)))
         }
-        _ => Err("Unknown document type".into()),
+        _ => Err(tr!("lister-unknown-document")),
     }
 }
 
@@ -622,7 +627,7 @@ mod tests {
 └── README.md  (2.0 KB)
 
 3 folders, 5 files, 2.0 KB
-Hidden files not included (Ctrl+. shows them)";
+Hidden files left out (Ctrl+. shows them)";
         #[cfg(unix)]
         assert_eq!(tree, expected);
         assert!(folder_tree(&root, true).contains(".env  (6 B)"));

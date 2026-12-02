@@ -102,34 +102,26 @@ pub enum JobSpec {
 }
 
 impl JobSpec {
-    pub fn label(&self) -> String {
+    /// What the job is doing ("Copying 3 items"), or once `done`, what it did ("Copied 3 items").
+    pub fn label(&self, done: bool) -> String {
+        let key = |going: &'static str, gone: &'static str| if done { gone } else { going };
         match self {
             JobSpec::Transfer { mv, items, .. } => {
-                format!("{} {}", if *mv { "Moving" } else { "Copying" }, count(items.len()))
+                let k = if *mv { key("job-moving", "job-moved") } else { key("job-copying", "job-copied") };
+                tr!(k, count = items.len())
             }
-            JobSpec::Delete { paths, permanent } => format!(
-                "{} {}",
-                if *permanent { "Deleting" } else { "Moving to trash" },
-                count(paths.len())
-            ),
-            JobSpec::Pack { sources, archive, .. } => format!(
-                "Packing {} into {}",
-                count(sources.len()),
-                archive.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
-            ),
-            JobSpec::Extract { items, .. } => format!("Extracting {}", count(items.len())),
-            JobSpec::Unpack { archives, .. } => {
-                format!("Unpacking {}", if archives.len() == 1 { "1 archive".to_string() } else { format!("{} archives", archives.len()) })
+            JobSpec::Delete { paths, permanent } => {
+                let k = if *permanent { key("job-deleting", "job-deleted") } else { key("job-trashing", "job-trashed") };
+                tr!(k, count = paths.len())
             }
+            JobSpec::Pack { sources, archive, .. } => tr!(
+                key("job-packing", "job-packed"),
+                count = sources.len(),
+                archive = archive.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+            ),
+            JobSpec::Extract { items, .. } => tr!(key("job-extracting", "job-extracted"), count = items.len()),
+            JobSpec::Unpack { archives, .. } => tr!(key("job-unpacking", "job-unpacked"), count = archives.len()),
         }
-    }
-}
-
-pub fn count(n: usize) -> String {
-    if n == 1 {
-        "1 item".into()
-    } else {
-        format!("{n} items")
     }
 }
 
@@ -143,6 +135,10 @@ pub struct JobHandle {
     rx: mpsc::Receiver<JobMsg>,
     pub cancel: Arc<AtomicBool>,
     pub label: String,
+    /// What it says once it's done ("Copied 3 items").
+    pub done_label: String,
+    /// Whether `done` and `total` count bytes (rather than items).
+    pub in_bytes: bool,
     pub done: u64,
     pub total: u64,
     pub current: String,
@@ -190,7 +186,8 @@ impl JobHandle {
 pub fn start(spec: JobSpec) -> JobHandle {
     let (tx, rx) = mpsc::channel();
     let cancel = Arc::new(AtomicBool::new(false));
-    let label = spec.label();
+    let (label, done_label) = (spec.label(false), spec.label(true));
+    let in_bytes = !matches!(spec, JobSpec::Delete { .. });
     let moved = match &spec {
         JobSpec::Transfer { mv: true, items, .. } => items.iter().map(|(s, _)| s.clone()).collect(),
         JobSpec::Delete { paths, .. } => paths.clone(),
@@ -206,6 +203,8 @@ pub fn start(spec: JobSpec) -> JobHandle {
         rx,
         cancel,
         label,
+        done_label,
+        in_bytes,
         done: 0,
         total: 0,
         current: String::new(),
@@ -294,7 +293,7 @@ impl Ctx {
         match fs::rename(dst, unique_copy_name(dst)) {
             Ok(()) => Some(dst.to_path_buf()),
             Err(e) => {
-                self.error(dst, format!("couldn't rename the existing file: {e}"));
+                self.error(dst, tr!("job-err-rename-existing", error = e.to_string()));
                 None
             }
         }
@@ -355,12 +354,12 @@ fn run(spec: JobSpec, tx: mpsc::Sender<JobMsg>, cancel: Arc<AtomicBool>) {
                 // The same file under another name (a hard link, a bind mount, a symlink
                 // to it): copying would empty it, moving would delete it.
                 if same_file(src, dst) {
-                    ctx.error(src, "source and destination are the same file");
+                    ctx.error(src, tr!("job-err-same-file"));
                     ctx.done += size;
                     continue;
                 }
                 if inside(dst, src) {
-                    ctx.error(src, "can't put a folder inside itself");
+                    ctx.error(src, tr!("job-err-into-itself"));
                     continue;
                 }
                 if !mv {
@@ -623,7 +622,7 @@ pub fn plain_mode(mode: u32, is_dir: bool) -> u32 {
 fn forget_original(src: &Path, ctx: &mut Ctx) {
     if ctx.moving {
         if let Err(e) = fs::remove_file(src) {
-            ctx.error(src, format!("copied, but the original couldn't be removed: {e}"));
+            ctx.error(src, tr!("job-err-original-stays", error = e.to_string()));
         }
     }
 }

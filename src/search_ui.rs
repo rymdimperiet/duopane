@@ -44,7 +44,8 @@ pub struct SearchDialog {
 }
 
 /// The buttons under the results, with the keys that also press them.
-const BUTTONS: [(&str, &str); 3] = [("Show all in the pane", "Ctrl+Enter"), ("Go to it", "Enter"), ("Close", "Esc")];
+/// (Text keys, and the key that does the same.)
+const BUTTONS: [(&str, &str); 3] = [("search-show-all", "Ctrl+Enter"), ("search-go-to", "Enter"), ("close", "Esc")];
 
 impl SearchDialog {
     /// A search starting in `folder` (Tab widens it to home, then everywhere),
@@ -53,9 +54,9 @@ impl SearchDialog {
         let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
         let mut scopes = vec![Scope { label: crate::app::tilde(&folder), root: folder.clone(), everywhere: false }];
         if folder != home {
-            scopes.push(Scope { label: "Home".into(), root: home, everywhere: false });
+            scopes.push(Scope { label: tr!("places-home"), root: home, everywhere: false });
         }
-        scopes.push(Scope { label: "Everywhere".into(), root: PathBuf::from("/"), everywhere: true });
+        scopes.push(Scope { label: tr!("search-everywhere"), root: PathBuf::from("/"), everywhere: true });
         let mut d = SearchDialog {
             text: last.to_string(),
             scopes,
@@ -162,7 +163,7 @@ impl SearchDialog {
         }
         let mut outcome = None;
 
-        crate::dialogs::dialog("Find files").show(ctx, |ui| {
+        crate::dialogs::dialog(ctx, &tr!("search-title")).show(ctx, |ui| {
             ui.set_width(760.0);
             let id = egui::Id::unique("search_text");
             if self.first {
@@ -176,7 +177,7 @@ impl SearchDialog {
             let r = ui.add(
                 egui::TextEdit::singleline(&mut self.text)
                     .id(id)
-                    .hint_text("Words to find, e.g.  holiday jpg")
+                    .hint_text(tr!("search-hint"))
                     .desired_width(f32::INFINITY),
             );
             if !r.has_focus() {
@@ -188,7 +189,7 @@ impl SearchDialog {
             }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("In:").color(theme::c().dim));
+                ui.label(egui::RichText::new(tr!("search-in")).color(theme::c().dim));
                 for i in 0..self.scopes.len() {
                     if ui.selectable_label(i == self.scope, self.scopes[i].label.as_str()).clicked() && i != self.scope {
                         self.scope = i;
@@ -207,10 +208,11 @@ impl SearchDialog {
             ui.horizontal(|ui| {
                 let th = theme::c();
                 for (b, (label, key)) in BUTTONS.iter().enumerate() {
-                    let text = egui::RichText::new(format!("{label}   ")).color(th.text);
+                    let on = |c| if self.button == Some(b) { theme::on_bar(c) } else { c };
+                    let text = egui::RichText::new(format!("{}   ", crate::i18n::tr(label))).color(on(th.text));
                     let mut job = egui::text::LayoutJob::default();
                     text.append_to(&mut job, ui.style(), egui::FontSelection::Default, egui::Align::Center);
-                    egui::RichText::new(*key).small().color(th.dim).append_to(&mut job, ui.style(), egui::FontSelection::Default, egui::Align::Center);
+                    egui::RichText::new(*key).small().color(on(th.dim)).append_to(&mut job, ui.style(), egui::FontSelection::Default, egui::Align::Center);
                     let mut button = egui::Button::new(job);
                     if self.button == Some(b) {
                         button = button.fill(th.cursor).stroke(egui::Stroke::new(1.0_f32, th.accent));
@@ -223,7 +225,7 @@ impl SearchDialog {
             ui.add_space(4.0);
             ui.label(
                 egui::RichText::new(
-                    "Every word must appear, in any order.  ↓ past the last result reaches the buttons.\nFilters:  *.pdf   >10mb  <1kb   @today  @week  @month  @2025  @2025-11   @folders  @files",
+                    tr!("search-help"),
                 )
                 .color(theme::c().dim)
                 .small(),
@@ -236,27 +238,26 @@ impl SearchDialog {
         let q = Query::parse(&self.text);
         let dim = theme::c().dim;
         let text = match &self.search {
-            None if q.is_empty() => "Type to search".to_string(),
+            None if q.is_empty() => tr!("search-type"),
             None => String::new(),
             Some(s) => {
                 let found = match s.found {
-                    0 if s.running() => "Searching…".to_string(),
-                    0 => "Nothing found".to_string(),
-                    1 => "1 found".to_string(),
-                    n if n > s.hits.len() => format!("{n} found (showing the best {})", s.hits.len()),
-                    n => format!("{n} found"),
+                    0 if s.running() => tr!("search-searching"),
+                    0 => tr!("search-nothing"),
+                    n if n > s.hits.len() => tr!("search-found-best", count = n, shown = s.hits.len()),
+                    n => tr!("search-found", count = n),
                 };
                 let mut parts = vec![found];
                 if s.walking {
-                    parts.push(format!("{} looked at…", s.looked_at.load(std::sync::atomic::Ordering::Relaxed)));
+                    parts.push(tr!("search-looked-at", count = s.looked_at.load(std::sync::atomic::Ordering::Relaxed)));
                 }
                 if self.scopes[self.scope].everywhere {
                     parts.push(match crate::search::index_age() {
-                        Some(age) => format!("from the file index, updated {} ago", ago(age)),
-                        None => "searching everywhere needs plocate installed".into(),
+                        Some(age) => tr!("search-from-index", age = ago(age)),
+                        None => tr!("search-needs-plocate"),
                     });
                 }
-                parts.join("  ·  ")
+                parts.join("    ")
             }
         };
         ui.horizontal(|ui| {
@@ -265,7 +266,7 @@ impl SearchDialog {
             }
             ui.label(egui::RichText::new(text).color(dim));
             if !q.unknown.is_empty() {
-                ui.label(egui::RichText::new(format!("Not understood: {}", q.unknown.join(" "))).color(theme::c().error));
+                ui.label(egui::RichText::new(tr!("search-not-understood", words = q.unknown.join(" "))).color(theme::c().error));
             }
         });
     }
@@ -291,9 +292,9 @@ impl SearchDialog {
                 let p = ui.painter_at(rect);
                 let th = theme::c();
                 if i == self.selected {
-                    p.rect_filled(rect, 3.0, th.cursor);
+                    p.rect_filled(rect, 0.0, th.cursor);
                 } else if r.hovered() {
-                    p.rect_filled(rect, 3.0, th.text.gamma_multiply(0.05));
+                    p.rect_filled(rect, 0.0, th.text.gamma_multiply(0.05));
                 }
                 let y = rect.center().y;
                 let name = h.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -302,6 +303,9 @@ impl SearchDialog {
                 } else {
                     crate::filetypes::category(&name, false).and_then(theme::file_color).unwrap_or(th.text)
                 };
+                let on = i == self.selected;
+                let color = if on { theme::on_bar(color) } else { color };
+                let dim = if on { theme::on_bar(th.dim) } else { th.dim };
                 p.text(pos2(rect.left() + 8.0, y), Align2::LEFT_CENTER, if h.is_dir { "🗀" } else { "🗋" }, font.clone(), color);
                 let name_r = p.text(pos2(rect.left() + 32.0, y), Align2::LEFT_CENTER, &name, font.clone(), color);
                 // Where it is (below the searched folder), dimmed, then size and date on the right.
@@ -317,9 +321,9 @@ impl SearchDialog {
                     if h.is_dir { String::new() } else { human_size(h.size) },
                     h.modified.map(|t| chrono::DateTime::<chrono::Local>::from(t).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default()
                 );
-                let right_r = p.text(pos2(rect.right() - 8.0, y), Align2::RIGHT_CENTER, right, small.clone(), th.dim);
+                let right_r = p.text(pos2(rect.right() - 8.0, y), Align2::RIGHT_CENTER, right, small.clone(), dim);
                 let clip = egui::Rect::from_min_max(pos2(name_r.right() + 12.0, rect.top()), pos2(right_r.left() - 12.0, rect.bottom()));
-                p.with_clip_rect(clip).text(pos2(clip.left(), y), Align2::LEFT_CENTER, place, small.clone(), th.dim);
+                p.with_clip_rect(clip).text(pos2(clip.left(), y), Align2::LEFT_CENTER, place, small.clone(), dim);
                 if r.clicked() {
                     picked = Some(i);
                 }
@@ -375,9 +379,9 @@ impl SearchDialog {
 fn ago(d: Duration) -> String {
     let m = d.as_secs() / 60;
     match m {
-        0..=59 => format!("{m} min"),
-        60..=2879 => format!("{} h", m / 60),
-        _ => format!("{} days", m / 1440),
+        0..=59 => tr!("age-minutes", count = m),
+        60..=2879 => tr!("age-hours", count = m / 60),
+        _ => tr!("age-days", count = m / 1440),
     }
 }
 

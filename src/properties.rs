@@ -25,11 +25,11 @@ pub enum Outcome {
 impl Properties {
     pub fn new(path: PathBuf) -> Properties {
         let info = crate::quickview::general(&path);
-        let mut rows: Vec<(String, String)> = info.sections.into_iter().flat_map(|(_, r)| r).filter(|(k, _)| k != "Permissions").collect();
+        let mut rows: Vec<(String, String)> = info.sections.into_iter().flat_map(|(_, r)| r).filter(|(k, _)| *k != tr!("qv-permissions")).collect();
         let name = info.name;
         if !info.is_dir {
             if let Some(app) = crate::open_with::default_app(&name, false) {
-                rows.insert(1, ("Opens with".into(), app.name.clone()));
+                rows.insert(1, (tr!("props-opens-with"), app.name.clone()));
             }
         }
         #[cfg(unix)]
@@ -61,7 +61,7 @@ impl Properties {
         let mut out = if esc { Outcome::Close } else { Outcome::Stay };
         let mut ok = enter;
         let th = theme::c();
-        crate::dialogs::dialog(&format!("Properties of {}", self.name)).show(ctx, |ui| {
+        crate::dialogs::dialog(ctx, &tr!("props-title", name = &self.name)).show(ctx, |ui| {
             ui.set_width(520.0);
             egui::Grid::new("props").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
                 for (k, v) in &self.rows {
@@ -74,17 +74,17 @@ impl Properties {
                 ui.add_space(10.0);
                 ui.separator();
                 let mut run = self.edit & 0o111 != 0;
-                if ui.checkbox(&mut run, "Can be run as a program  (X)").changed() {
+                if ui.checkbox(&mut run, tr!("props-executable")).changed() {
                     self.edit = toggle_runnable(self.edit);
                 }
                 ui.add_space(4.0);
                 egui::Grid::new("perm_bits").num_columns(4).spacing([18.0, 4.0]).show(ui, |ui| {
                     ui.label("");
-                    for h in ["Read", "Write", "Run / open"] {
+                    for h in [tr!("props-read"), tr!("props-write"), tr!("props-run")] {
                         ui.label(egui::RichText::new(h).color(th.dim).small());
                     }
                     ui.end_row();
-                    for (who, shift) in [("Owner", 6), ("Group", 3), ("Others", 0)] {
+                    for (who, shift) in [(tr!("props-owner"), 6), (tr!("props-group"), 3), (tr!("props-others"), 0)] {
                         ui.label(egui::RichText::new(who).color(th.dim));
                         for bit in [4u32, 2, 1] {
                             let mask = bit << shift;
@@ -100,14 +100,14 @@ impl Properties {
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                let label = if self.changed() { "Apply" } else { "Close" };
+                let label = if self.changed() { tr!("props-apply") } else { tr!("close") };
                 if ui.button(label).clicked() {
                     ok = true;
                 }
-                if self.changed() && ui.button("Cancel").clicked() {
+                if self.changed() && ui.button(tr!("cancel")).clicked() {
                     out = Outcome::Close;
                 }
-                let hint = if self.changed() { "Enter applies, Esc cancels" } else { "Enter or Esc closes" };
+                let hint = if self.changed() { tr!("props-hint-apply") } else { tr!("props-hint-close") };
                 ui.label(egui::RichText::new(hint).color(th.dim).small());
             });
         });

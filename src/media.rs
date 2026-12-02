@@ -60,7 +60,7 @@ pub fn probe(path: &Path) -> Option<MediaInfo> {
                 info.has_audio = true;
                 let ch = s["channels"].as_u64().unwrap_or(0);
                 let rate = s["sample_rate"].as_str().unwrap_or("");
-                codecs.push(format!("{codec} {rate} Hz {}", if ch == 1 { "mono" } else { "stereo" }));
+                codecs.push(format!("{codec} {rate} Hz {}", if ch == 1 { tr!("media-mono") } else { tr!("media-stereo") }));
             }
             _ => {}
         }
@@ -70,7 +70,7 @@ pub fn probe(path: &Path) -> Option<MediaInfo> {
     if let Some(br) = f["bit_rate"].as_str().and_then(|b| b.parse::<u64>().ok()) {
         codecs.push(format!("{} kbit/s", br / 1000));
     }
-    info.summary = codecs.join(" · ");
+    info.summary = codecs.join(", ");
     if let Some(tags) = f["tags"].as_object() {
         for key in ["title", "artist", "album", "album_artist", "date", "genre", "track", "comment"] {
             if let Some((_, val)) = tags.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)) {
@@ -154,12 +154,12 @@ impl Player {
         });
         let mut error = None;
         if out.is_none() {
-            error = Some("No sound output found; playing without sound.".to_string());
+            error = Some(tr!("media-no-sound"));
         }
         let native = !video && rodio::Decoder::new(BufReader::new(match File::open(path) {
             Ok(f) => f,
             Err(e) => {
-                return Player::failed(path, video, format!("Can't open the file: {e}"));
+                return Player::failed(path, video, tr!("media-cant-open", error = e.to_string()));
             }
         }))
         .map(|d| {
@@ -172,7 +172,7 @@ impl Player {
         let mut frame_size = [0, 0];
         if video {
             if !ffmpeg || info.width == 0 {
-                return Player::failed(path, video, "Video preview needs ffmpeg (with ffprobe) installed.".into());
+                return Player::failed(path, video, tr!("media-needs-ffmpeg-video"));
             }
             // Scale big videos down to at most 1280×720 to keep it light.
             let s = (1280.0 / info.width as f64).min(720.0 / info.height as f64).min(1.0);
@@ -180,7 +180,7 @@ impl Player {
             let h = ((info.height as f64 * s) as usize).max(2) & !1;
             frame_size = [w, h];
         } else if !native && !ffmpeg {
-            return Player::failed(path, video, "This audio format needs ffmpeg installed.".into());
+            return Player::failed(path, video, tr!("media-needs-ffmpeg-audio"));
         }
         let mut p = Player {
             path: path.to_path_buf(),
@@ -313,7 +313,7 @@ impl Player {
         }
         cmd.arg("-").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
         let Ok(mut child) = cmd.spawn() else {
-            self.error = Some("Couldn't start ffmpeg.".into());
+            self.error = Some(tr!("media-ffmpeg-failed"));
             return;
         };
         let Some(mut out) = child.stdout.take() else { return };

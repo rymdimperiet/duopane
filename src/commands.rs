@@ -1,7 +1,8 @@
 //! Every command the app knows, with its default shortcuts.
 //!
-//! To add a command: add an entry to `builtin()` with a unique `id`, a title
-//! (shown in the command palette) and a function that receives the app.
+//! To add a command: add an entry to `builtin()` with a unique `id` and a
+//! function that receives the app, and its title (shown in the command palette)
+//! as `cmd-<id>` in lang/en.ftl, with dashes for the underscores.
 //! Shortcuts can be overridden in the settings file under `key_bindings`.
 
 use crate::app::App;
@@ -12,120 +13,126 @@ pub type Run = fn(&mut App, &egui::Context);
 
 pub struct Command {
     pub id: &'static str,
-    pub title: &'static str,
+    /// Shown in the command palette and the help: `cmd-<id>` in lang/en.ftl.
+    pub title: String,
     pub keys: &'static [&'static str],
     pub run: Run,
 }
 
+/// A command's title, in the language chosen.
+pub fn title_of(id: &str) -> String {
+    crate::i18n::tr(&format!("cmd-{}", id.replace('_', "-")))
+}
+
 pub fn builtin() -> Vec<Command> {
     macro_rules! cmd {
-        ($id:expr, $title:expr, [$($k:expr),*], $run:expr) => {
-            Command { id: $id, title: $title, keys: &[$($k),*], run: $run }
+        ($id:expr, [$($k:expr),*], $run:expr) => {
+            Command { id: $id, title: title_of($id), keys: &[$($k),*], run: $run }
         };
     }
     vec![
-        cmd!("open", "Open", ["Enter"], |a, ctx| a.open_cursor(ctx)),
-        cmd!("open_external", "Open with the system's app", [], |a, _| a.open_external()),
-        cmd!("row_menu", "Show the menu for the file under the cursor", ["Shift+Enter", "Shift+F10"], |a, _| a.open_row_menu()),
-        cmd!("open_with", "Open with…", ["Ctrl+Enter"], |a, _| a.open_with()),
+        cmd!("open", ["Enter"], |a, ctx| a.open_cursor(ctx)),
+        cmd!("open_external", [], |a, _| a.open_external()),
+        cmd!("row_menu", ["Shift+Enter", "Shift+F10"], |a, _| a.open_row_menu()),
+        cmd!("open_with", ["Ctrl+Enter"], |a, _| a.open_with()),
         // Back/forward keys (and the mouse's back/forward buttons) move up and down the folder tree.
-        cmd!("go_up", "Go up to the parent folder", ["Backspace", "Alt+Up", "Left", "Alt+Left"], |a, _| a.go_up()),
-        cmd!("enter_folder", "Go down into the folder under the cursor", ["Right", "Alt+Right"], |a, _| a.enter_folder()),
-        cmd!("switch_pane", "Switch to the other pane", ["Tab"], |a, _| a.switch_pane()),
-        cmd!("go_to", "Go to folder…", ["Ctrl+P", "Ctrl+D"], |a, ctx| a.open_goto(ctx)),
-        cmd!("command_palette", "Show all commands…", ["Ctrl+Shift+P"], |a, _| a.open_palette()),
-        cmd!("copy", "Copy to the other pane…", ["F5"], |a, _| a.ask_transfer(false)),
-        cmd!("move", "Move to the other pane…", ["F6"], |a, _| a.ask_transfer(true)),
-        cmd!("rename", "Rename…", ["F2", "Shift+F6"], |a, _| a.ask_rename()),
-        cmd!("pack", "Pack files (compress)…", ["Alt+F5"], |a, _| a.ask_pack()),
-        cmd!("unpack", "Unpack archive…", ["Alt+F9"], |a, _| a.ask_unpack()),
-        cmd!("new_folder", "New folder…", ["F7"], |a, _| a.ask_new_folder()),
-        cmd!("search", "Find files…", ["Ctrl+F", "Alt+F7"], |a, _| a.open_search()),
-        cmd!("quick_view", "Quick view (details in the other pane)", ["Ctrl+Q"], |a, _| a.toggle_quick_view()),
-        cmd!("new_file", "New file…", ["Shift+F4"], |a, _| a.ask_new_file()),
-        cmd!("view", "View file (lister)", ["F3"], |a, _| a.view_file()),
-        cmd!("edit", "Edit file", ["F4"], |a, _| a.edit_cursor()),
-        cmd!("delete", "Move to trash", ["F8", "Delete"], |a, _| a.ask_delete(false)),
-        cmd!("delete_permanently", "Delete permanently", ["Shift+F8", "Shift+Delete"], |a, _| a.ask_delete(true)),
-        cmd!("toggle_key_bar", "Show / hide the function-key bar", [], |a, _| {
+        cmd!("go_up", ["Backspace", "Alt+Up", "Left", "Alt+Left"], |a, _| a.go_up()),
+        cmd!("enter_folder", ["Right", "Alt+Right"], |a, _| a.enter_folder()),
+        cmd!("switch_pane", ["Tab"], |a, _| a.switch_pane()),
+        cmd!("go_to", ["Ctrl+P", "Ctrl+D"], |a, ctx| a.open_goto(ctx)),
+        cmd!("command_palette", ["Ctrl+Shift+P"], |a, _| a.open_palette()),
+        cmd!("copy", ["F5"], |a, _| a.ask_transfer(false)),
+        cmd!("move", ["F6"], |a, _| a.ask_transfer(true)),
+        cmd!("rename", ["F2", "Shift+F6"], |a, _| a.ask_rename()),
+        cmd!("pack", ["Alt+F5"], |a, _| a.ask_pack()),
+        cmd!("unpack", ["Alt+F9"], |a, _| a.ask_unpack()),
+        cmd!("new_folder", ["F7"], |a, _| a.ask_new_folder()),
+        cmd!("search", ["Ctrl+F", "Alt+F7"], |a, _| a.open_search()),
+        cmd!("quick_view", ["Ctrl+Q"], |a, _| a.toggle_quick_view()),
+        cmd!("new_file", ["Shift+F4"], |a, _| a.ask_new_file()),
+        cmd!("view", ["F3"], |a, _| a.view_file()),
+        cmd!("edit", ["F4"], |a, _| a.edit_cursor()),
+        cmd!("delete", ["F8", "Delete"], |a, _| a.ask_delete(false)),
+        cmd!("delete_permanently", ["Shift+F8", "Shift+Delete"], |a, _| a.ask_delete(true)),
+        cmd!("toggle_key_bar", [], |a, _| {
             a.settings.show_key_bar = !a.settings.show_key_bar;
             a.dirty = true;
         }),
-        cmd!("toggle_stacked", "Panes side by side / one above the other", [], |a, _| {
+        cmd!("toggle_stacked", [], |a, _| {
             a.settings.stacked_panes = !a.settings.stacked_panes;
             a.dirty = true;
         }),
-        cmd!("reset_layout", "Reset pane and column sizes", [], |a, _| {
+        cmd!("reset_layout", [], |a, _| {
             a.settings.pane_split = 0.5;
             a.settings.columns = Default::default();
             a.dirty = true;
         }),
-        cmd!("filter", "Filter: show only names with the text typed", ["Ctrl+S"], |a, _| a.toggle_filter()),
-        cmd!("compare", "Compare folders (select what differs)", ["Shift+F2"], |a, _| a.compare_panes()),
-        cmd!("select_type", "Select all files of this type", ["Alt+Plus"], |a, _| a.select_same_type(true)),
-        cmd!("unselect_type", "Deselect all files of this type", ["Alt+Minus"], |a, _| a.select_same_type(false)),
-        cmd!("copy_in_place", "Copy here under another name…", ["Shift+F5"], |a, _| a.ask_copy_in_place()),
-        cmd!("restore_trashed", "Put back what was moved to the trash", ["Ctrl+Z"], |a, _| a.restore_trashed()),
-        cmd!("checksum", "Checksum (SHA-256), or check a SHA256SUMS file", [], |a, ctx| a.checksum(ctx)),
-        cmd!("properties", "Properties and permissions…", ["Alt+Enter"], |a, _| a.properties()),
-        cmd!("toggle_hidden", "Show / hide hidden files", ["Ctrl+Period", "Ctrl+H"], |a, _| a.toggle_hidden()),
-        cmd!("reload", "Reload both panes", ["Ctrl+R"], |a, _| a.reload_all()),
-        cmd!("stack", "Add to the stack / take off it", ["Ctrl+G", "Ctrl+Down"], |a, _| a.stack_toggle()),
-        cmd!("stack_focus", "Go to the stack (Tab goes back)", ["Ctrl+Tab"], |a, _| a.stack_focus()),
-        cmd!("stack_reveal", "Show the stack's item in the pane", [], |a, _| a.stack_reveal()),
-        cmd!("stack_clear", "Clear the stack…", ["Ctrl+Shift+G"], |a, _| a.ask_clear_stack()),
-        cmd!("select_all", "Select all", ["Ctrl+A"], |a, _| a.active_pane().select_all()),
-        cmd!("deselect_all", "Deselect all", ["Ctrl+Shift+A"], |a, _| a.active_pane().selected.clear()),
-        cmd!("invert_selection", "Invert selection", ["Ctrl+I"], |a, _| a.active_pane().invert_selection()),
+        cmd!("filter", ["Ctrl+S"], |a, _| a.toggle_filter()),
+        cmd!("compare", ["Shift+F2"], |a, _| a.compare_panes()),
+        cmd!("select_type", ["Alt+Plus"], |a, _| a.select_same_type(true)),
+        cmd!("unselect_type", ["Alt+Minus"], |a, _| a.select_same_type(false)),
+        cmd!("copy_in_place", ["Shift+F5"], |a, _| a.ask_copy_in_place()),
+        cmd!("restore_trashed", ["Ctrl+Z"], |a, _| a.restore_trashed()),
+        cmd!("checksum", [], |a, ctx| a.checksum(ctx)),
+        cmd!("properties", ["Alt+Enter"], |a, _| a.properties()),
+        cmd!("toggle_hidden", ["Ctrl+Period", "Ctrl+H"], |a, _| a.toggle_hidden()),
+        cmd!("reload", ["Ctrl+R"], |a, _| a.reload_all()),
+        cmd!("stack", ["Ctrl+G", "Ctrl+Down"], |a, _| a.stack_toggle()),
+        cmd!("stack_focus", ["Ctrl+Tab"], |a, _| a.stack_focus()),
+        cmd!("stack_reveal", [], |a, _| a.stack_reveal()),
+        cmd!("stack_clear", ["Ctrl+Shift+G"], |a, _| a.ask_clear_stack()),
+        cmd!("select_all", ["Ctrl+A"], |a, _| a.active_pane().select_all()),
+        cmd!("deselect_all", ["Ctrl+Shift+A"], |a, _| a.active_pane().selected.clear()),
+        cmd!("invert_selection", ["Ctrl+I"], |a, _| a.active_pane().invert_selection()),
         // Like Double Commander: numpad + selects by mask, numpad - deselects, numpad * inverts.
-        cmd!("select_mask", "Select by mask…", ["Plus"], |a, _| a.ask_mask(true)),
-        cmd!("unselect_mask", "Deselect by mask…", ["Minus"], |a, _| a.ask_mask(false)),
-        cmd!("back", "History: previous folder", [], |a, _| a.back()),
-        cmd!("forward", "History: next folder", [], |a, _| a.forward()),
-        cmd!("open_in_left", "Open folder in the left pane", ["Ctrl+Left"], |a, _| a.open_in(0)),
-        cmd!("open_in_right", "Open folder in the right pane", ["Ctrl+Right"], |a, _| a.open_in(1)),
-        cmd!("mirror", "Show this folder in the other pane", ["Ctrl+Shift+M"], |a, _| a.mirror()),
-        cmd!("batch_rename", "Batch rename…", ["Ctrl+M"], |a, _| a.ask_batch_rename()),
-        cmd!("undo_batch_rename", "Undo the last batch rename", [], |a, _| a.undo_batch_rename()),
-        cmd!("swap_panes", "Swap the two panes", ["Ctrl+U"], |a, _| a.swap_panes()),
-        cmd!("edit_path", "Type a location…", ["Ctrl+L"], |a, _| a.edit_path()),
-        cmd!("copy_path", "Copy path to clipboard", ["Ctrl+Shift+C"], |a, ctx| a.copy_paths(ctx)),
-        cmd!("clip_copy", "Copy files to the clipboard", ["Ctrl+C"], |a, ctx| a.clip_files(ctx, false)),
-        cmd!("clip_cut", "Cut files to the clipboard (paste moves them)", ["Ctrl+X"], |a, ctx| a.clip_files(ctx, true)),
-        cmd!("clip_paste", "Paste files here", ["Ctrl+V"], |a, _| a.paste_files()),
-        cmd!("drag_out", "Drag to another app…", [], |a, _| a.drag_out()),
-        cmd!("open_terminal", "Open terminal here", ["F9"], |a, _| a.open_terminal()),
-        cmd!("add_bookmark", "Bookmark this folder", ["Ctrl+B"], |a, _| a.add_bookmark()),
-        cmd!("remove_bookmark", "Remove bookmark for this folder", [], |a, _| a.remove_bookmark()),
+        cmd!("select_mask", ["Plus"], |a, _| a.ask_mask(true)),
+        cmd!("unselect_mask", ["Minus"], |a, _| a.ask_mask(false)),
+        cmd!("back", [], |a, _| a.back()),
+        cmd!("forward", [], |a, _| a.forward()),
+        cmd!("open_in_left", ["Ctrl+Left"], |a, _| a.open_in(0)),
+        cmd!("open_in_right", ["Ctrl+Right"], |a, _| a.open_in(1)),
+        cmd!("mirror", ["Ctrl+Shift+M"], |a, _| a.mirror()),
+        cmd!("batch_rename", ["Ctrl+M"], |a, _| a.ask_batch_rename()),
+        cmd!("undo_batch_rename", [], |a, _| a.undo_batch_rename()),
+        cmd!("swap_panes", ["Ctrl+U"], |a, _| a.swap_panes()),
+        cmd!("edit_path", ["Ctrl+L"], |a, _| a.edit_path()),
+        cmd!("copy_path", ["Ctrl+Shift+C"], |a, ctx| a.copy_paths(ctx)),
+        cmd!("clip_copy", ["Ctrl+C"], |a, ctx| a.clip_files(ctx, false)),
+        cmd!("clip_cut", ["Ctrl+X"], |a, ctx| a.clip_files(ctx, true)),
+        cmd!("clip_paste", ["Ctrl+V"], |a, _| a.paste_files()),
+        cmd!("drag_out", [], |a, _| a.drag_out()),
+        cmd!("open_terminal", ["F9"], |a, _| a.open_terminal()),
+        cmd!("add_bookmark", ["Ctrl+B"], |a, _| a.add_bookmark()),
+        cmd!("remove_bookmark", [], |a, _| a.remove_bookmark()),
         // The old commanders' drive menus. Some desktops take these keys (KDE's
         // launcher widget likes Alt+F1); free them there, or rebind these.
-        cmd!("places_left", "Drives and places for the left pane…", ["Alt+F1"], |a, ctx| a.open_places(ctx, 0)),
-        cmd!("places_right", "Drives and places for the right pane…", ["Alt+F2"], |a, ctx| a.open_places(ctx, 1)),
-        cmd!("home", "Go to home folder", ["Alt+Home"], |a, _| a.go_home()),
+        cmd!("places_left", ["Alt+F1"], |a, ctx| a.open_places(ctx, 0)),
+        cmd!("places_right", ["Alt+F2"], |a, ctx| a.open_places(ctx, 1)),
+        cmd!("home", ["Alt+Home"], |a, _| a.go_home()),
         // Same keys as Double Commander; pressing one again reverses the order.
         // Ctrl+3–6 as well as Double Commander's Ctrl+F3–F6 (same numbers): KDE Plasma
         // (and others) switch virtual desktops with Ctrl+F1–F4, so those never reach
         // the app there. The second sort adds Shift (not Alt: Ctrl+Alt+F-keys switch
         // to the text consoles on Linux).
-        cmd!("sort_name", "Sort by name", ["Ctrl+3", "Ctrl+F3"], |a, _| a.sort_by(SortKey::Name)),
-        cmd!("sort_extension", "Sort by file type", ["Ctrl+4", "Ctrl+F4"], |a, _| a.sort_by(SortKey::Extension)),
-        cmd!("sort_modified", "Sort by date modified", ["Ctrl+5", "Ctrl+F5"], |a, _| a.sort_by(SortKey::Modified)),
-        cmd!("sort_size", "Sort by size", ["Ctrl+6", "Ctrl+F6"], |a, _| a.sort_by(SortKey::Size)),
-        cmd!("then_sort_name", "Then sort by name (second sort)", ["Ctrl+Shift+3", "Ctrl+Shift+F3"], |a, _| a.then_sort_by(SortKey::Name)),
-        cmd!("then_sort_extension", "Then sort by file type (second sort)", ["Ctrl+Shift+4", "Ctrl+Shift+F4"], |a, _| a.then_sort_by(SortKey::Extension)),
-        cmd!("then_sort_modified", "Then sort by date modified (second sort)", ["Ctrl+Shift+5", "Ctrl+Shift+F5"], |a, _| a.then_sort_by(SortKey::Modified)),
-        cmd!("then_sort_size", "Then sort by size (second sort)", ["Ctrl+Shift+6", "Ctrl+Shift+F6"], |a, _| a.then_sort_by(SortKey::Size)),
-        cmd!("folder_size", "Calculate size of selection", ["Ctrl+Shift+S"], |a, _| a.calculate_size()),
-        cmd!("cancel_job", "Cancel the running file operation", [], |a, _| a.cancel_job()),
-        cmd!("edit_settings", "Edit settings file", ["Ctrl+Comma"], |a, _| a.edit_settings()),
-        cmd!("reload_settings", "Reload settings file", [], |a, ctx| a.reload_settings(ctx)),
-        cmd!("font_bigger", "Make text bigger", ["Ctrl+Plus", "Ctrl+Equals"], |a, ctx| a.change_font(ctx, 1.0)),
-        cmd!("font_smaller", "Make text smaller", ["Ctrl+Minus"], |a, ctx| a.change_font(ctx, -1.0)),
-        cmd!("appearance", "Appearance: colour scheme and fonts…", ["F12"], |a, _| a.open_appearance()),
-        cmd!("help", "Keyboard shortcuts", ["F1"], |a, _| a.show_help()),
+        cmd!("sort_name", ["Ctrl+3", "Ctrl+F3"], |a, _| a.sort_by(SortKey::Name)),
+        cmd!("sort_extension", ["Ctrl+4", "Ctrl+F4"], |a, _| a.sort_by(SortKey::Extension)),
+        cmd!("sort_modified", ["Ctrl+5", "Ctrl+F5"], |a, _| a.sort_by(SortKey::Modified)),
+        cmd!("sort_size", ["Ctrl+6", "Ctrl+F6"], |a, _| a.sort_by(SortKey::Size)),
+        cmd!("then_sort_name", ["Ctrl+Shift+3", "Ctrl+Shift+F3"], |a, _| a.then_sort_by(SortKey::Name)),
+        cmd!("then_sort_extension", ["Ctrl+Shift+4", "Ctrl+Shift+F4"], |a, _| a.then_sort_by(SortKey::Extension)),
+        cmd!("then_sort_modified", ["Ctrl+Shift+5", "Ctrl+Shift+F5"], |a, _| a.then_sort_by(SortKey::Modified)),
+        cmd!("then_sort_size", ["Ctrl+Shift+6", "Ctrl+Shift+F6"], |a, _| a.then_sort_by(SortKey::Size)),
+        cmd!("folder_size", ["Ctrl+Shift+S"], |a, _| a.calculate_size()),
+        cmd!("cancel_job", [], |a, _| a.cancel_job()),
+        cmd!("edit_settings", ["Ctrl+Comma"], |a, _| a.edit_settings()),
+        cmd!("reload_settings", [], |a, ctx| a.reload_settings(ctx)),
+        cmd!("font_bigger", ["Ctrl+Plus", "Ctrl+Equals"], |a, ctx| a.change_font(ctx, 1.0)),
+        cmd!("font_smaller", ["Ctrl+Minus"], |a, ctx| a.change_font(ctx, -1.0)),
+        cmd!("appearance", ["F12"], |a, _| a.open_appearance()),
+        cmd!("help", ["F1"], |a, _| a.show_help()),
         // Not Alt+F1: many desktops (KDE Plasma among them) open their launcher with it.
-        cmd!("about", "About", ["Shift+F1"], |a, _| a.modal = Some(crate::app::Modal::About)),
-        cmd!("quit", "Quit", ["F10"], |_, ctx| ctx.send_viewport_cmd(egui::ViewportCommand::Close)),
+        cmd!("about", ["Shift+F1"], |a, _| a.modal = Some(crate::app::Modal::About)),
+        cmd!("quit", ["F10"], |_, ctx| ctx.send_viewport_cmd(egui::ViewportCommand::Close)),
     ]
 }
 

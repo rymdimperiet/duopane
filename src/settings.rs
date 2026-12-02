@@ -62,7 +62,7 @@ pub struct Settings {
     /// Widths of the Size and Modified columns (dragged in the column headers).
     pub columns: ColumnWidths,
     pub font_size: f32,
-    /// Colour scheme name (see theme.rs), e.g. "Duopane Dark", "Nord".
+    /// Colour scheme name (see theme.rs), e.g. "Gruvbox Dark", "Nord".
     pub color_scheme: String,
     /// Single colour overrides: key -> "#rrggbb" (keys listed in theme.rs).
     pub custom_colors: BTreeMap<String, String>,
@@ -86,6 +86,8 @@ pub struct Settings {
     pub show_key_bar: bool,
     /// Show a ".." row at the top of every folder.
     pub show_dotdot: bool,
+    /// A frame in the selection colour round the cursor bar on a selected item.
+    pub cursor_frame: bool,
     /// Where Å, Ä, Ö and the like go when sorting by name: "Plain", "Swedish" or
     /// "Danish". None: follow the system's language.
     pub sort_language: Option<crate::pane::Collation>,
@@ -101,6 +103,8 @@ pub struct Settings {
     pub stack: Vec<PathBuf>,
     /// Whether what's on the stack is still there after a restart.
     pub keep_stack: bool,
+    /// The language of the text, like "sv" (see lang/); empty = the system's.
+    pub language: String,
     /// SFTP servers connected to from the drive menu, most recent first.
     pub sftp_recent: Vec<String>,
     /// Ask GitHub about once a day whether a newer Duopane is out (see update.rs).
@@ -149,7 +153,7 @@ impl Default for Settings {
             stacked_panes: false,
             columns: ColumnWidths::default(),
             font_size: 14.0,
-            color_scheme: "Duopane Dark".into(),
+            color_scheme: crate::theme::DEFAULT_SCHEME.into(),
             custom_colors: BTreeMap::new(),
             ui_font: String::new(),
             mono_font: String::new(),
@@ -161,6 +165,7 @@ impl Default for Settings {
             stripe_percent: None,
             show_key_bar: true,
             show_dotdot: true,
+            cursor_frame: true,
             sort_language: None,
             volume: 0.8,
             confirm_delete: true,
@@ -169,6 +174,7 @@ impl Default for Settings {
             bookmarks: Vec::new(),
             stack: Vec::new(),
             keep_stack: true,
+            language: String::new(),
             sftp_recent: Vec::new(),
             check_for_updates: true,
             last_update_check: None,
@@ -214,7 +220,7 @@ impl Settings {
                     s.mono_font_weight = s.mono_font_weight.clamp(100, 900);
                     (s, None)
                 }
-                Err(e) => (Settings::default(), Some(format!("Settings file has an error ({e}); using defaults"))),
+                Err(e) => (Settings::default(), Some(tr!("settings-broken", error = e.to_string()))),
             },
             Err(_) => (Settings::default(), None),
         }

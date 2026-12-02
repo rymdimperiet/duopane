@@ -11,7 +11,7 @@
 //! - `archive.rs`  – ZIP and TAR(.GZ) packing, unpacking and listing
 //! - `settings.rs` – the settings file (paths, bookmarks, key bindings, custom commands)
 //! - `lister.rs`   – the F3 viewer (text, pictures, PDF, music, video); loading in
-//!   `lister_load.rs`, playback in `media.rs`
+//!   `lister_load.rs`, playback in `media.rs`, web pages via `html.rs`
 //! - `rename.rs`   – batch rename patterns ([N], [E], [C], ...) and clash checks
 //! - `fuzzy.rs`    – the fuzzy matcher used by "Go to" and the command palette
 //! - `search.rs`   – finding files (plocate + a live walk); the dialog is `search_ui.rs`
@@ -26,7 +26,11 @@
 //! - `icons.rs`    – file-type icons (a few Nerd Font icons in assets/icons.ttf)
 //! - `update.rs`   – asks GitHub once a day whether a newer version is out
 //! - `filetypes.rs` – which kind a file is (picture, music, archive…), for its colour
+//! - `i18n.rs`     – the text shown, looked up by key in `lang/*.ftl` (`tr`, `tr!`)
 
+// First, so `tr!` can be used in all the others.
+#[macro_use]
+mod i18n;
 mod actions;
 mod app;
 mod archive;
@@ -35,6 +39,7 @@ mod commands;
 mod dialogs;
 mod filetypes;
 mod fs_ops;
+mod html;
 mod lister;
 mod lister_load;
 mod media;

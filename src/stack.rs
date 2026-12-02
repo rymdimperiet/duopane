@@ -16,7 +16,7 @@ use crate::pane::Entry;
 pub struct Dest {
     pub path: PathBuf,
     /// "right pane", "top pane"…
-    pub side: &'static str,
+    pub side: String,
 }
 
 /// One look at the items, taken in the background: a network folder must not
@@ -361,7 +361,7 @@ impl StackView {
             .show(root, |ui| {
                 // The accent border while the keyboard is here, as an active pane has.
                 let edge = if self.focused { th.accent } else { th.border };
-                let frame = egui::Frame::default().fill(th.pane).stroke(Stroke::new(1.0_f32, edge)).corner_radius(4.0);
+                let frame = egui::Frame::default().fill(th.pane).stroke(Stroke::new(1.0_f32, edge));
                 frame.show(ui, |ui| {
                     ui.set_min_size(ui.available_size());
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
@@ -371,16 +371,16 @@ impl StackView {
                     let total: u64 = stack.iter().filter_map(|p| self.size_of(p)).sum();
                     let counting = self.sizing.is_some();
                     let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), header_h), Sense::hover());
-                    ui.painter().rect_filled(head, egui::CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 }, th.header);
-                    let items = if stack.len() == 1 { "1 item".to_string() } else { format!("{} items", stack.len()) };
+                    ui.painter().rect_filled(head, 0.0, th.header);
+                    let items = tr!("stack-items", count = stack.len());
                     let size = match (total, counting) {
                         (0, false) => String::new(),
-                        (0, true) => "  ·  counting…".to_string(),
-                        (n, c) => format!("  ·  {}{}", crate::pane::human_size(n), if c { "…" } else { "" }),
+                        (0, true) => format!("    {}", tr!("stack-counting")),
+                        (n, c) => format!("    {}{}", crate::pane::human_size(n), if c { "…" } else { "" }),
                     };
                     let title = if self.focused { th.accent } else { th.text };
                     let y = head.center().y;
-                    let title_r = ui.painter().text(pos2(head.left() + 10.0, y), Align2::LEFT_CENTER, format!("Stack  ·  {items}{size}"), body.clone(), title);
+                    let title_r = ui.painter().text(pos2(head.left() + 10.0, y), Align2::LEFT_CENTER, format!("{}    {items}{size}", tr!("stack-title")), body.clone(), title);
                     let clear_w = 54.0;
                     let clear = egui::Rect::from_center_size(pos2(head.right() - 8.0 - clear_w / 2.0, y), vec2(clear_w, header_h - 8.0));
                     let mut room = egui::Rect::from_min_max(pos2(title_r.right() + 20.0, head.top()), pos2(clear.left() - 12.0, head.bottom()));
@@ -390,8 +390,8 @@ impl StackView {
                         let free = self.free.filter(|_| current);
                         let too_big = free.is_some_and(|f| total > f);
                         let space = match free {
-                            Some(f) if too_big => format!("  ·  won't fit: {} free", crate::pane::human_size(f)),
-                            Some(f) => format!("  ·  {} free", crate::pane::human_size(f)),
+                            Some(f) if too_big => format!("    {}", tr!("stack-wont-fit", size = crate::pane::human_size(f))),
+                            Some(f) => format!("    {}", tr!("stack-free", size = crate::pane::human_size(f))),
                             None => String::new(),
                         };
                         let after = format!(" ({}){space}", d.side);
@@ -403,11 +403,11 @@ impl StackView {
                             room.min.x = r.right() + 24.0;
                         }
                     }
-                    let hint = if self.focused { "Ctrl+← / → copies there · Shift moves · Del takes off · Tab goes back" } else { "Ctrl+↓ adds · Ctrl+Tab goes here" };
-                    if room.width() >= width_of(ui, hint) {
+                    let hint = if self.focused { tr!("stack-hint-focused") } else { tr!("stack-hint") };
+                    if room.width() >= width_of(ui, &hint) {
                         ui.painter().text(room.right_center(), Align2::RIGHT_CENTER, hint, small.clone(), th.dim);
                     }
-                    if ui.put(clear, egui::Button::new(egui::RichText::new("Clear").small())).on_hover_text("Empty the stack (Ctrl+Shift+G; the files stay where they are)").clicked() {
+                    if ui.put(clear, egui::Button::new(egui::RichText::new(tr!("stack-clear")).small())).on_hover_text(tr!("stack-clear-tip")).clicked() {
                         action = Some(StackAction::Clear);
                     }
                     self.rows_shown = ((ui.available_height() / row_h) as usize).max(1);
@@ -436,16 +436,22 @@ impl StackView {
                             }
                             let selected = self.selected.contains(p);
                             let bg = rect.shrink2(vec2(2.0, 0.0));
-                            if self.focused && i == self.cursor {
-                                paint.rect_filled(bg, 3.0, th.cursor);
+                            let on_bar = self.focused && i == self.cursor;
+                            if on_bar {
+                                paint.rect_filled(bg, 0.0, th.cursor);
+                                if selected && th.cursor_frame {
+                                    paint.rect_stroke(bg, 0.0, Stroke::new(2.0_f32, th.selected), egui::StrokeKind::Inside);
+                                }
                             } else if selected {
-                                paint.rect_filled(bg, 3.0, th.selected.gamma_multiply(0.12));
+                                paint.rect_filled(bg, 0.0, th.selected.gamma_multiply(0.12));
                             } else if resp.hovered() {
-                                paint.rect_filled(bg, 3.0, th.text.gamma_multiply(0.05));
+                                paint.rect_filled(bg, 0.0, th.text.gamma_multiply(0.05));
                             }
                             let is_dir = info.as_ref().is_some_and(|i| i.is_dir);
                             let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string());
                             let color = if selected { th.selected } else if missing { th.dim } else if is_dir { th.folder } else { th.text };
+                            let color = if on_bar && !selected { theme::on_bar(color) } else { color };
+                            let dim = if on_bar { theme::on_bar(th.dim) } else { th.dim };
                             let y = rect.center().y;
                             match &icons {
                                 Some(f) => {
@@ -462,7 +468,7 @@ impl StackView {
                             let name_left = rect.left() + 10.0 + font_size * 1.6;
                             let folder = p.parent().map(crate::app::tilde).unwrap_or_default();
                             let size = if missing {
-                                "not found".to_string()
+                                tr!("stack-not-found")
                             } else {
                                 match self.size_of(p) {
                                     Some(n) => crate::pane::human_size(n),
@@ -474,7 +480,7 @@ impl StackView {
                             let in_dest = current && dest.as_ref().is_some_and(|d| p.parent() == Some(d.path.as_path()));
                             let taken = current && self.taken.contains(p);
                             // A mark rather than words, so the name keeps its room; the tooltip says it.
-                            let tag = if in_dest { Some(("✓", th.dim)) } else if taken { Some(("⚠", th.error)) } else { None };
+                            let tag = if in_dest { Some(("✓", dim)) } else if taken { Some(("⚠", th.error)) } else { None };
                             let wide = rect.width() >= 640.0;
                             let name_right = if wide {
                                 // Columns: Name | From | Size | Modified.
@@ -484,15 +490,15 @@ impl StackView {
                                 let from_left = name_left + ((size_left - name_left) * 0.45).max(120.0);
                                 if let Some(t) = info.as_ref().and_then(|e| e.modified) {
                                     let dt: chrono::DateTime<chrono::Local> = t.into();
-                                    paint.text(pos2(right, y), Align2::RIGHT_CENTER, dt.format("%Y-%m-%d %H:%M").to_string(), small.clone(), th.dim);
+                                    paint.text(pos2(right, y), Align2::RIGHT_CENTER, dt.format("%Y-%m-%d %H:%M").to_string(), small.clone(), dim);
                                 }
-                                paint.with_clip_rect(egui::Rect::from_x_y_ranges(size_left..=size_right, rect.y_range())).text(pos2(size_right, y), Align2::RIGHT_CENTER, size, small.clone(), th.dim);
+                                paint.with_clip_rect(egui::Rect::from_x_y_ranges(size_left..=size_right, rect.y_range())).text(pos2(size_right, y), Align2::RIGHT_CENTER, size, small.clone(), dim);
                                 let from_w = size_left - 14.0 - from_left;
                                 let shown = crate::dialogs::fit_end(ui, &folder, from_w, &small);
-                                paint.text(pos2(from_left, y), Align2::LEFT_CENTER, shown, small.clone(), th.dim);
+                                paint.text(pos2(from_left, y), Align2::LEFT_CENTER, shown, small.clone(), dim);
                                 from_left - 14.0
                             } else {
-                                let tail_w = paint.text(pos2(right, y), Align2::RIGHT_CENTER, size, small.clone(), th.dim).width();
+                                let tail_w = paint.text(pos2(right, y), Align2::RIGHT_CENTER, size, small.clone(), dim).width();
                                 right - tail_w - 16.0
                             };
                             // The tag at the end of the name's room, the name in what's left.
@@ -510,15 +516,15 @@ impl StackView {
                                 let folder_left = name_r.right() + 14.0;
                                 if folder_left < name_right {
                                     let clip = egui::Rect::from_min_max(pos2(folder_left, rect.top()), pos2(name_right, rect.bottom()));
-                                    paint.with_clip_rect(clip).text(pos2(folder_left, y), Align2::LEFT_CENTER, folder, small.clone(), th.dim);
+                                    paint.with_clip_rect(clip).text(pos2(folder_left, y), Align2::LEFT_CENTER, folder, small.clone(), dim);
                                 }
                             }
                             let x = ui.interact(x_rect, ui.scope_id().with(("stack_x", i)), Sense::click());
                             if resp.hovered() || x.hovered() {
-                                let c = if x.hovered() { th.error } else { th.dim };
+                                let c = if x.hovered() { th.error } else { dim };
                                 paint.text(x_rect.center(), Align2::CENTER_CENTER, "×", body.clone(), c);
                             }
-                            if x.on_hover_text("Take it off the stack (the file stays where it is)").clicked() {
+                            if x.on_hover_text(tr!("stack-take-off-tip")).clicked() {
                                 remove = Some(i);
                             } else if resp.double_clicked() {
                                 self.cursor = i;
@@ -536,11 +542,11 @@ impl StackView {
                                 action = Some(StackAction::Focus);
                             }
                             let note = match (tag, &dest) {
-                                (Some(("⚠", _)), Some(d)) => format!("\n⚠ “{name}” is already in {}: copying asks what to do", crate::app::tilde(&d.path)),
-                                (Some(("✓", _)), Some(d)) => format!("\n✓ It's in {} already", crate::app::tilde(&d.path)),
+                                (Some(("⚠", _)), Some(d)) => format!("\n{}", tr!("stack-name-taken", name = &name, folder = crate::app::tilde(&d.path))),
+                                (Some(("✓", _)), Some(d)) => format!("\n{}", tr!("stack-already-there", folder = crate::app::tilde(&d.path))),
                                 _ => String::new(),
                             };
-                            let _ = resp.on_hover_text_at_pointer(format!("{}{note}\nDouble-click opens it · right-click for more · Ctrl+← / → copies it to that pane", p.display()));
+                            let _ = resp.on_hover_text_at_pointer(format!("{}{note}\n{}", p.display(), tr!("stack-row-tip")));
                         }
                     });
                     if let Some(i) = remove {

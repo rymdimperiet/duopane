@@ -22,13 +22,13 @@ pub enum Case {
 impl Case {
     pub const ALL: [Case; 5] = [Case::Unchanged, Case::Lower, Case::Upper, Case::FirstCapital, Case::Title];
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Case::Unchanged => "Unchanged",
-            Case::Lower => "lower case",
-            Case::Upper => "UPPER CASE",
-            Case::FirstCapital => "First letter capital",
-            Case::Title => "Every Word Capital",
+            Case::Unchanged => tr!("case-unchanged"),
+            Case::Lower => tr!("case-lower"),
+            Case::Upper => tr!("case-upper"),
+            Case::FirstCapital => tr!("case-first"),
+            Case::Title => tr!("case-title"),
         }
     }
 }
@@ -168,7 +168,7 @@ fn change_case(s: &str, case: Case) -> String {
 /// The new names, in the same order as `items`.
 pub fn new_names(items: &[Item], rules: &Rules) -> Result<Vec<String>, String> {
     let re = if rules.regex && !rules.find.is_empty() {
-        Some(regex::Regex::new(&rules.find).map_err(|e| format!("Search pattern: {e}"))?)
+        Some(regex::Regex::new(&rules.find).map_err(|e| tr!("batch-bad-pattern", error = e.to_string()))?)
     } else {
         None
     };
@@ -201,13 +201,13 @@ pub fn problems(old: &[String], new: &[String], others: &HashSet<String>) -> Vec
         .zip(new)
         .map(|(o, n)| {
             if n.trim().is_empty() {
-                Some("empty name")
+                Some("batch-empty-name")
             } else if n.contains('/') || n == "." || n == ".." {
-                Some("not allowed")
+                Some("batch-not-allowed")
             } else if count[n.as_str()] > 1 {
-                Some("same as another new name")
+                Some("batch-same-new-name")
             } else if n != o && others.contains(n) {
-                Some("already exists")
+                Some("batch-exists")
             } else {
                 None
             }
@@ -251,7 +251,7 @@ mod tests {
         let p = problems(&old, &["x.txt".into(), "x.txt".into()], &others);
         assert!(p.iter().all(|p| p.is_some()));
         let p = problems(&old, &["c.txt".into(), "a.txt".into()], &others);
-        assert_eq!(p[0], Some("already exists"));
+        assert_eq!(p[0], Some("batch-exists"));
         assert_eq!(p[1], None, "swapping names within the batch is fine");
     }
 }

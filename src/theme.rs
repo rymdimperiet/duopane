@@ -3,7 +3,8 @@
 //! Pick a scheme and fonts in the Appearance dialog (F12). Single colours can be
 //! overridden in the settings file under `custom_colors`, e.g. `"folder": "#ffcc00"`.
 //! Keys: bg, pane, header, border, accent, text, dim, folder, symlink, selected,
-//! cursor, cursor_inactive, error, ok, stripe (the darker/brighter every-other row),
+//! cursor, cursor_inactive, cursor_text (text on a bright cursor bar; chosen by
+//! itself when unset), error, ok, stripe (the darker/brighter every-other row),
 //! and the file kinds: picture, video, music, document, archive, code, program,
 //! temporary (see `filetypes.rs`).
 
@@ -31,6 +32,11 @@ pub struct Theme {
     pub ok: Color32,
     /// Background of every other row (None = rows not striped).
     pub stripe: Option<Color32>,
+    /// Text on the cursor bar when the bar is too close to the text colour to
+    /// read on (a bright bar in a dark scheme): the classic commander look.
+    pub cursor_text: Option<Color32>,
+    /// Frame the cursor bar in the selection colour on a selected item.
+    pub cursor_frame: bool,
     /// Colours for the kinds of file, in `Category::ALL` order (None = not coloured).
     pub files: Option<[Color32; 8]>,
 }
@@ -45,10 +51,13 @@ const fn t(light: bool, bg: u32, pane: u32, header: u32, border: u32, accent: u3
     Theme {
         light, bg: hex(bg), pane: hex(pane), header: hex(header), border: hex(border), accent: hex(accent),
         text: hex(text), dim: hex(dim), folder: hex(folder), symlink: hex(symlink), selected: hex(selected),
-        cursor: hex(cursor), cursor_inactive: hex(cursor_inactive), error: hex(error), ok: hex(ok), stripe: None,
+        cursor: hex(cursor), cursor_inactive: hex(cursor_inactive), error: hex(error), ok: hex(ok), stripe: None, cursor_text: None, cursor_frame: false,
         files: None,
     }
 }
+
+/// The scheme a new install starts with.
+pub const DEFAULT_SCHEME: &str = "Gruvbox Dark";
 
 /// The built-in colour schemes. Add your own here.
 pub const SCHEMES: &[(&str, Theme)] = &[
@@ -63,7 +72,7 @@ pub const SCHEMES: &[(&str, Theme)] = &[
     ("Nord", t(false, 0x2e3440, 0x3b4252, 0x434c5e, 0x4c566a, 0x88c0d0, 0xe5e9f0, 0xa3abb9,
                0x81a1c1, 0xb48ead, 0xebcb8b, 0x4c5f7a, 0x434c5e, 0xbf616a, 0xa3be8c)),
     ("Gruvbox Dark", t(false, 0x1d2021, 0x282828, 0x32302f, 0x504945, 0x83a598, 0xebdbb2, 0xa89984,
-                       0x83a598, 0xd3869b, 0xfabd2f, 0x45403d, 0x3c3836, 0xfb4934, 0xb8bb26)),
+                       0x83a598, 0xd3869b, 0xfabd2f, 0x83a598, 0x3c3836, 0xfb4934, 0xb8bb26)),
     ("High Contrast", t(false, 0x000000, 0x000000, 0x1a1a1a, 0xffffff, 0xffff00, 0xffffff, 0xd0d0d0,
                         0x00ffff, 0xff80ff, 0xffff00, 0x0000c0, 0x303030, 0xff4040, 0x40ff40)),
 ];
@@ -108,6 +117,24 @@ pub fn row_height(font_size: f32) -> f32 {
     (font_size * 1.6).round().max(22.0)
 }
 
+/// The colour for text on the active cursor bar.
+pub fn on_bar(normal: Color32) -> Color32 {
+    c().cursor_text.unwrap_or(normal)
+}
+
+/// WCAG contrast ratio between two colours (1 to 21).
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    let lum = |c: Color32| {
+        let f = |v: u8| {
+            let v = v as f32 / 255.0;
+            if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * f(c.r()) + 0.7152 * f(c.g()) + 0.0722 * f(c.b())
+    };
+    let (x, y) = (lum(a), lum(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
 pub fn parse_hex(s: &str) -> Option<Color32> {
     let s = s.trim().trim_start_matches('#');
     if s.len() != 6 {
@@ -117,13 +144,18 @@ pub fn parse_hex(s: &str) -> Option<Color32> {
 }
 
 /// Applies the scheme, custom colours, fonts and text size from the settings.
-/// Lists stop hard at their ends instead of springing back (why: see `apply`).
+/// Lists stop hard at their ends instead of springing back (why: see `apply`),
+/// and aren't faded out at the edges: a half-visible line just looks cut off.
 pub fn no_rubber_band(ctx: &egui::Context) {
-    ctx.all_styles_mut(|st| st.spacing.scroll.kinetic.rubber_band = false);
+    ctx.all_styles_mut(|st| {
+        st.spacing.scroll.kinetic.rubber_band = false;
+        st.spacing.scroll.fade.strength = 0.0;
+    });
 }
 
 pub fn apply(ctx: &egui::Context, s: &Settings) {
-    let mut th = SCHEMES.iter().find(|(n, _)| *n == s.color_scheme).map(|x| x.1).unwrap_or(SCHEMES[0].1);
+    let scheme = |name: &str| SCHEMES.iter().find(|(n, _)| *n == name).map(|x| x.1);
+    let mut th = scheme(&s.color_scheme).or_else(|| scheme(DEFAULT_SCHEME)).unwrap_or(SCHEMES[0].1);
     for (k, v) in &s.custom_colors {
         let Some(col) = parse_hex(v) else { continue };
         let slot = match k.as_str() {
@@ -158,6 +190,8 @@ pub fn apply(ctx: &egui::Context, s: &Settings) {
         }
         out
     });
+    th.cursor_text = s.custom_colors.get("cursor_text").and_then(|v| parse_hex(v)).or_else(|| (contrast(th.text, th.cursor) < 3.0).then_some(th.bg));
+    th.cursor_frame = s.cursor_frame;
     th.stripe = s.striped_rows.then(|| {
         s.custom_colors
             .get("stripe")
@@ -171,7 +205,10 @@ pub fn apply(ctx: &egui::Context, s: &Settings) {
     v.window_fill = th.header;
     v.extreme_bg_color = th.pane;
     v.faint_bg_color = th.pane;
-    v.selection.bg_fill = th.cursor;
+    // egui's own highlights keep the scheme's text colour, so they can't use a
+    // bright cursor bar.
+    let highlight = if th.cursor_text.is_some() { th.border } else { th.cursor };
+    v.selection.bg_fill = highlight;
     v.selection.stroke.color = th.text;
     v.hyperlink_color = th.accent;
     v.window_stroke.color = th.border;
@@ -179,9 +216,15 @@ pub fn apply(ctx: &egui::Context, s: &Settings) {
     v.widgets.noninteractive.bg_stroke.color = th.border;
     v.widgets.inactive.weak_bg_fill = th.cursor_inactive;
     v.widgets.inactive.bg_fill = th.border; // also slider tracks and checkboxes
-    v.widgets.hovered.weak_bg_fill = th.cursor;
-    v.widgets.hovered.bg_fill = th.cursor;
-    v.widgets.active.weak_bg_fill = th.cursor;
+    v.widgets.hovered.weak_bg_fill = highlight;
+    v.widgets.hovered.bg_fill = highlight;
+    v.widgets.active.weak_bg_fill = highlight;
+    // Square corners throughout: a file manager is a working tool, not a card layout.
+    v.window_corner_radius = egui::CornerRadius::ZERO;
+    v.menu_corner_radius = egui::CornerRadius::ZERO;
+    for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+        w.corner_radius = egui::CornerRadius::ZERO;
+    }
     ctx.set_visuals(v);
 
     apply_fonts(ctx, (&s.ui_font, s.ui_font_weight), (&s.mono_font, s.mono_font_weight));
@@ -296,18 +339,18 @@ pub fn font_weights(name: &str) -> Vec<u16> {
 }
 
 /// "Bold" for 700, and so on.
-pub fn weight_name(w: u16) -> &'static str {
-    match w {
-        0..=149 => "Thin",
-        150..=249 => "Extra Light",
-        250..=349 => "Light",
-        350..=449 => "Regular",
-        450..=549 => "Medium",
-        550..=649 => "Semi Bold",
-        650..=749 => "Bold",
-        750..=849 => "Extra Bold",
-        _ => "Black",
-    }
+pub fn weight_name(w: u16) -> String {
+    crate::i18n::tr(match w {
+        0..=149 => "weight-thin",
+        150..=249 => "weight-extra-light",
+        250..=349 => "weight-light",
+        350..=449 => "weight-regular",
+        450..=549 => "weight-medium",
+        550..=649 => "weight-semi-bold",
+        650..=749 => "weight-bold",
+        750..=849 => "weight-extra-bold",
+        _ => "weight-black",
+    })
 }
 
 /// The font file for a family, as close to `weight` as it comes (upright).

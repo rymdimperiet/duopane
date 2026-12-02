@@ -27,11 +27,11 @@ impl Format {
         }
     }
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Format::Zip => "ZIP",
-            Format::TarGz => "TAR.GZ",
-            Format::Tar => "TAR (no compression)",
+            Format::Zip => "ZIP".into(),
+            Format::TarGz => "TAR.GZ".into(),
+            Format::Tar => tr!("archive-tar-plain"),
         }
     }
 
@@ -288,7 +288,7 @@ fn unpack_zip(archive: &Path, dest: &Path, ctx: &mut Ctx) -> io::Result<()> {
         };
         // enclosed_name refuses names like "../../etc/passwd".
         let Some(rel) = f.enclosed_name() else {
-            ctx.error(archive, format!("skipped unsafe name {}", String::from_utf8_lossy(f.name_raw())));
+            ctx.error(archive, tr!("archive-unsafe-name-of", name = String::from_utf8_lossy(f.name_raw())));
             continue;
         };
         let out = dest.join(&rel);
@@ -386,7 +386,7 @@ fn unpack_tar(archive: &Path, dest: &Path, ctx: &mut Ctx) -> io::Result<()> {
                 Some(p) if p != out => {
                     // Renamed: unpack under the new name (same folder, checked like any other).
                     if is_hard_link(&e) {
-                        ctx.error(&p, HARD_LINK);
+                        ctx.error(&p, crate::i18n::tr(HARD_LINK));
                         ctx.done = base + count.get();
                         continue;
                     }
@@ -403,7 +403,7 @@ fn unpack_tar(archive: &Path, dest: &Path, ctx: &mut Ctx) -> io::Result<()> {
         // unpack_in refuses to write outside `dest`.
         match e.unpack_in(dest) {
             Ok(true) => {}
-            Ok(false) => ctx.error(&name, "skipped unsafe name"),
+            Ok(false) => ctx.error(&name, tr!("archive-unsafe-name")),
             Err(err) => ctx.error(&dest.join(&name), err),
         }
         ctx.done = base + count.get();
@@ -424,7 +424,7 @@ fn no_links_on_the_way(dest: &Path, rel: &Path) -> io::Result<()> {
         let Ok(m) = fs::symlink_metadata(&cur) else { return Ok(()) }; // the rest doesn't exist yet
         if m.file_type().is_symlink() {
             if parts.peek().is_some() {
-                return Err(io::Error::other("refused to write through a symbolic link"));
+                return Err(io::Error::other(tr!("archive-through-link")));
             }
             fs::remove_file(&cur)?;
         }
@@ -601,7 +601,7 @@ pub fn extract(archive: &Path, items: &[String], base: &str, dest: &Path, ctx: &
                 }
                 let out = target(&name);
                 if is_hard_link(&e) {
-                    ctx.error(&out, HARD_LINK);
+                    ctx.error(&out, crate::i18n::tr(HARD_LINK));
                     continue;
                 }
                 if let Err(err) = no_links_on_the_way(dest, out.strip_prefix(dest).unwrap_or(&out)) {
@@ -644,7 +644,8 @@ fn is_hard_link<R: Read>(e: &tar::Entry<R>) -> bool {
     e.header().entry_type() == tar::EntryType::Link
 }
 
-const HARD_LINK: &str = "skipped a hard link (only unpacking the whole archive makes those)";
+/// (A text key.)
+const HARD_LINK: &str = "archive-hard-link";
 
 /// Unpacks one file from an archive to `out` (used to view or open it).
 pub fn extract_one(archive: &Path, inner: &str, out: &Path) -> Result<(), String> {
@@ -678,7 +679,7 @@ pub fn extract_one(archive: &Path, inner: &str, out: &Path) -> Result<(), String
             }
         }
     }
-    Err(format!("{inner} isn't in the archive"))
+    Err(tr!("archive-not-inside", name = inner))
 }
 
 /// A text listing of an archive's contents, for the lister.
@@ -687,7 +688,7 @@ pub fn listing(archive: &Path) -> Result<String, String> {
     let mut files = 0u64;
     let mut bytes = 0u64;
     let line = |out: &mut String, size: Option<u64>, when: String, name: &str| {
-        let s = size.map(crate::pane::human_size).unwrap_or_else(|| "<folder>".into());
+        let s = size.map(crate::pane::human_size).unwrap_or_else(|| format!("<{}>", tr!("archive-folder")));
         out.push_str(&format!("{s:>10}  {when:16}  {name}\n"));
     };
     if is_zip(archive) {
@@ -730,7 +731,7 @@ pub fn listing(archive: &Path) -> Result<String, String> {
             }
         }
     }
-    Ok(format!("{files} files, {} unpacked\n\n{out}", crate::pane::human_size(bytes)))
+    Ok(format!("{}\n\n{out}", tr!("archive-summary", count = files, size = crate::pane::human_size(bytes))))
 }
 
 #[cfg(test)]

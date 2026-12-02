@@ -82,4 +82,6 @@ results shown as one), `search.rs` + `search_ui.rs` (Find files), `quickview.rs`
 ## Style
 
 User-facing text is plain and friendly, without jargon ("Move to trash", "Couldn't
-open …"). Code comments explain why rather than what. Keep dependencies few.
+open …"). It lives in `lang/en.ftl` and is shown with `tr("key")` or
+`tr!("key", name = value)` (see `i18n.rs`); a test checks that every key used
+exists there with the right values, and that every line there is used. Code comments explain why rather than what. Keep dependencies few.

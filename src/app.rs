@@ -185,6 +185,7 @@ impl App {
         if !settings.keep_stack {
             settings.stack.clear();
         }
+        crate::i18n::set_language(&settings.language);
         crate::pane::set_collation(settings.sort_language);
         theme::apply(&cc.egui_ctx, &settings);
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
@@ -286,6 +287,14 @@ impl App {
         1 - self.active
     }
 
+    /// Switches to the language in the settings; text drawn from now on uses it.
+    pub(crate) fn set_language(&mut self) {
+        crate::i18n::set_language(&self.settings.language);
+        for c in &mut self.commands {
+            c.title = commands::title_of(c.id);
+        }
+    }
+
     pub(crate) fn set_status(&mut self, text: impl Into<String>, error: bool) {
         self.status = Some(Status { text: text.into(), error, at: Instant::now() });
     }
@@ -320,7 +329,7 @@ impl App {
             }
         }
         if !bad.is_empty() {
-            self.set_status(format!("Unknown keys in settings: {}", bad.join(", ")), true);
+            self.set_status(tr!("unknown-keys", keys = bad.join(", ")), true);
         }
     }
 
@@ -342,7 +351,7 @@ impl App {
         let Some((_, what)) = crate::places::network_mount_of(dir) else { return };
         let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
         self.navigate(idx, &home);
-        self.set_status(format!("{what} stopped answering, so the pane went home. To disconnect, press Del on it in the drive menu (Alt+F1)."), true);
+        self.set_status(tr!("connection-dead", name = &what), true);
     }
 
     pub(crate) fn after_move(&mut self, idx: usize, res: Result<(), String>) {
@@ -411,7 +420,7 @@ impl App {
         if self.dirty && self.last_save.elapsed() > Duration::from_secs(2) {
             self.store_pane_state();
             if let Err(e) = self.settings.save() {
-                self.set_status(format!("Couldn't save settings: {e}"), true);
+                self.set_status(tr!("couldnt-save-settings", error = e.to_string()), true);
             }
             self.dirty = false;
             self.last_save = Instant::now();
@@ -423,21 +432,21 @@ impl App {
         if let Some(job) = &mut self.job {
             if job.poll() {
                 let (errors, cancelled) = job.finished.take().unwrap_or_default();
-                let label = past_tense(&job.label);
+                let label = std::mem::take(&mut job.done_label);
                 let moved = std::mem::take(&mut job.moved);
                 let (sources, copied) = (std::mem::take(&mut job.sources), std::mem::take(&mut job.copied));
                 self.job = None;
                 self.stack_forget_moved(moved);
                 self.stack_put_down(&sources, &copied);
                 if cancelled {
-                    self.set_status("Cancelled", true);
+                    self.set_status(tr!("cancelled"), true);
                 } else if errors.is_empty() {
                     self.set_status(label, false);
                 } else {
-                    self.set_status(format!("{label}, with {}", plural(errors.len(), "problem")), true);
+                    self.set_status(tr!("job-with-problems", job = &label, count = errors.len()), true);
                     if self.modal.is_none() {
                         self.modal = Some(Modal::Message {
-                            title: "Some items couldn't be processed".into(),
+                            title: tr!("job-problems-title"),
                             text: errors.join("\n"),
                         });
                     }
@@ -465,14 +474,14 @@ impl App {
                 self.paste_rx = None;
                 match clip {
                     Some(c) => self.paste_into(Clip { paths: c.paths, cut: c.cut }, &dest),
-                    None => self.set_status("There are no files on the clipboard", true),
+                    None => self.set_status(tr!("clipboard-empty"), true),
                 }
             }
         }
         if let Some(rx) = &self.size_rx {
             if let Ok((n, bytes)) = rx.try_recv() {
                 self.size_rx = None;
-                self.set_status(format!("{}: {}", plural(n, "item"), human_size(bytes)), false);
+                self.set_status(tr!("size-of", count = n, size = human_size(bytes)), false);
             }
         }
         if let Some(report) = self.checksum.as_ref().and_then(|(rx, _)| rx.try_recv().ok()) {
@@ -588,6 +597,10 @@ impl App {
                     if plain && !modifiers.shift && self.filter_key(key) {
                         continue;
                     }
+                    // While typing a name to jump to, Space is part of the name, not "select".
+                    if plain && searching && key == Key::Space {
+                        continue;
+                    }
                     if plain && self.move_key(key, modifiers.shift) {
                         self.quick.clear();
                         searching = false;
@@ -635,7 +648,8 @@ impl App {
                         continue;
                     }
                     // Some systems send invisible codes with Alt and similar keys: those aren't a name search.
-                    if mods_now.command || mods_now.ctrl || mods_now.alt || t.trim().is_empty() || t.chars().any(char::is_control) {
+                    let space_in_name = searching && t == " ";
+                    if mods_now.command || mods_now.ctrl || mods_now.alt || (t.trim().is_empty() && !space_in_name) || t.chars().any(char::is_control) {
                         continue;
                     }
                     let pane = &mut self.panes[self.active];
@@ -654,9 +668,10 @@ impl App {
                     }
                     self.quick.push_str(&t);
                     self.quick_at = Instant::now();
+                    searching = true;
                     let q = self.quick.clone();
                     if !self.panes[self.active].quick_find(&q) {
-                        self.set_status(format!("No name matches “{q}”"), true);
+                        self.set_status(tr!("quick-no-match", text = &q), true);
                     }
                 }
                 _ => {}
@@ -839,7 +854,7 @@ impl App {
     fn update_title(&mut self, ctx: &egui::Context) {
         if let Some(l) = &self.lister {
             let name = l.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let title = format!("{name} — Lister — Duopane");
+            let title = tr!("window-title-lister", name = &name);
             if title != self.title {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
                 self.title = title;
@@ -848,7 +863,7 @@ impl App {
         }
         let p = &self.panes[self.active].path;
         let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "/".into());
-        let title = format!("{name} — Duopane");
+        let title = format!("{name} - Duopane");
         if title != self.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.title = title;
@@ -1058,25 +1073,9 @@ pub fn expand_tilde(s: &str) -> PathBuf {
 pub fn describe(paths: &[PathBuf]) -> String {
     if paths.len() == 1 {
         let name = paths[0].file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        format!("“{name}”")
+        format!("\"{name}\"")
     } else {
-        fs_ops::count(paths.len())
+        tr!("count-items", count = paths.len())
     }
 }
 
-pub fn plural(n: usize, word: &str) -> String {
-    if n == 1 {
-        format!("1 {word}")
-    } else {
-        format!("{n} {word}s")
-    }
-}
-
-fn past_tense(label: &str) -> String {
-    for (from, to) in [("Copying", "Copied"), ("Moving to trash", "Moved to trash"), ("Moving", "Moved"), ("Deleting", "Deleted"), ("Packing", "Packed"), ("Unpacking", "Unpacked"), ("Extracting", "Extracted")] {
-        if let Some(rest) = label.strip_prefix(from) {
-            return format!("{to}{rest}");
-        }
-    }
-    label.to_string()
-}

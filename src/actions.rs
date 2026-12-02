@@ -1,6 +1,7 @@
 //! What each command does. `commands.rs` maps names and shortcuts to these.
 
-use crate::app::{describe, plural, subdirs, tilde, App, CmdRef, InputPurpose, Modal, MountJob};
+use crate::i18n::tr;
+use crate::app::{describe, subdirs, tilde, App, CmdRef, InputPurpose, Modal, MountJob};
 use crate::dialogs::{dir_item, PaletteItem, PaletteKind, PaletteState, PaletteTarget};
 use crate::fs_ops::{self, ConflictPolicy, JobSpec};
 use crate::pane::SortKey;
@@ -91,7 +92,7 @@ impl App {
         }
         match open::that_detached(&path) {
             Ok(()) => {},
-            Err(err) => self.set_status(format!("Couldn't open {}: {err}", e.name), true),
+            Err(err) => self.set_status(tr!("couldnt-open", name = &e.name, error = err.to_string()), true),
         }
     }
 
@@ -115,7 +116,7 @@ impl App {
     pub(crate) fn open_row_menu_at(&mut self, at: egui::Pos2) {
         let Some(e) = self.cursor_item().filter(|e| !e.is_up()) else {
             if self.on_stack() {
-                self.set_status("It isn't there any more; Delete takes it off the stack", true);
+                self.set_status(tr!("stack-gone"), true);
             }
             return;
         };
@@ -125,14 +126,14 @@ impl App {
             menu.retain(|(id, _)| *id != "clip_paste");
             for (id, title) in &mut menu {
                 match *id {
-                    "copy" => *title = "Copy to the pane…".into(),
-                    "move" => *title = "Move to the pane…".into(),
-                    "copy_in_place" => *title = "Copy next to it as…".into(),
+                    "copy" => *title = tr!("stack-menu-copy"),
+                    "move" => *title = tr!("stack-menu-move"),
+                    "copy_in_place" => *title = tr!("stack-menu-copy-in-place"),
                     _ => {}
                 }
             }
-            menu.insert(1, ("stack_reveal", "Show it in the pane".into()));
-            menu.insert(2, ("stack", "Take off the stack".into()));
+            menu.insert(1, ("stack_reveal", tr!("stack-menu-reveal")));
+            menu.insert(2, ("stack", tr!("stack-menu-take-off")));
         }
         let items = menu
             .into_iter()
@@ -170,20 +171,20 @@ impl App {
         let types: Vec<(String, bool)> = picked.iter().map(|(_, n, d)| (n.clone(), *d)).collect();
         let c = crate::open_with::choices(&crate::open_with::Dirs::system(), &types);
         if c.suggested.is_empty() && c.others.is_empty() {
-            return self.set_status("Couldn't find any installed apps", true);
+            return self.set_status(tr!("open-with-no-apps"), true);
         }
         let files = std::sync::Arc::new(files);
         let mut base = Vec::new();
         for (i, app) in c.suggested.iter().enumerate() {
-            let detail = if i == 0 && c.has_default { "Default app" } else { "Suggested" };
-            base.push(PaletteItem { title: app.name.clone(), detail: detail.into(), target: PaletteTarget::App(app.clone(), files.clone()), boost: 1000 - i as i32 });
+            let detail = if i == 0 && c.has_default { tr!("open-with-default") } else { tr!("open-with-suggested") };
+            base.push(PaletteItem { title: app.name.clone(), detail, target: PaletteTarget::App(app.clone(), files.clone()), boost: 1000 - i as i32 });
         }
         for app in &c.others {
             base.push(PaletteItem { title: app.name.clone(), detail: String::new(), target: PaletteTarget::App(app.clone(), files.clone()), boost: 0 });
         }
-        let what = if picked.len() == 1 { format!("\"{}\"", picked[0].1) } else { plural(picked.len(), "item") };
+        let what = if picked.len() == 1 { format!("\"{}\"", picked[0].1) } else { tr!("count-items", count = picked.len()) };
         let mut st = PaletteState::new(PaletteKind::OpenWith, base);
-        st.hint = Some(format!("Open {what} with… (type to find any app)"));
+        st.hint = Some(tr!("open-with-hint", what = what));
         self.modal = Some(Modal::Palette(st));
     }
 
@@ -193,7 +194,7 @@ impl App {
             let argv = if crate::open_with::needs_terminal(app) {
                 match self.in_terminal(argv) {
                     Some(a) => a,
-                    None => return self.set_status("No terminal found; set \"terminal\" in the settings file", true),
+                    None => return self.set_status(tr!("no-terminal"), true),
                 }
             } else {
                 argv
@@ -203,7 +204,7 @@ impl App {
             #[cfg(unix)]
             std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
             if let Err(e) = cmd.spawn_reaped() {
-                return self.set_status(format!("Couldn't start {}: {e}", app.name), true);
+                return self.set_status(tr!("couldnt-start", name = &app.name, error = e.to_string()), true);
             }
         }
     }
@@ -249,14 +250,14 @@ impl App {
         let out = match temp_area() {
             Ok(t) => t.join(n.to_string()).join(name),
             Err(e) => {
-                self.set_status(format!("Couldn't unpack it: {e}"), true);
+                self.set_status(tr!("couldnt-unpack-it", error = e.to_string()), true);
                 return None;
             }
         };
         match crate::archive::extract_one(&file, &inner, &out) {
             Ok(()) => Some(out),
             Err(e) => {
-                self.set_status(format!("Couldn't unpack it: {e}"), true);
+                self.set_status(tr!("couldnt-unpack-it", error = e.to_string()), true);
                 None
             }
         }
@@ -270,7 +271,7 @@ impl App {
 
     fn refuse_in_archive(&mut self, what: &str) -> bool {
         if self.in_archive() {
-            self.set_status(format!("{what} isn't possible inside an archive (F5 copies files out)"), true);
+            self.set_status(tr!("refuse-archive", what = tr(what)), true);
             return true;
         }
         false
@@ -279,7 +280,7 @@ impl App {
     /// Commands that need one real folder say so while search results are shown.
     fn refuse_in_results(&mut self, what: &str) -> bool {
         if self.panes[self.active].results.is_some() {
-            self.set_status(format!("{what} isn't possible in search results; go to a folder first (Backspace)"), true);
+            self.set_status(tr!("refuse-results", what = tr(what)), true);
             return true;
         }
         false
@@ -308,16 +309,16 @@ impl App {
             }
             PlacesOutcome::Mount(pane, place) => {
                 if self.mount_job.is_some() {
-                    return self.set_status("Still busy with the last drive", true);
+                    return self.set_status(tr!("drive-busy"), true);
                 }
-                self.set_status(format!("Mounting {}…", place.name), false);
+                self.set_status(tr!("mounting", name = &place.name), false);
                 self.mount_job = Some(MountJob { pane, name: place.name.clone(), sftp: None, rx: crate::places::mount(&place) });
             }
             PlacesOutcome::Sftp(pane, target) => self.connect_sftp(pane, target, None),
             PlacesOutcome::AskSftp(pane) => {
                 let last = self.settings.sftp_recent.first().cloned().unwrap_or_default();
                 let n = last.chars().count();
-                self.ask("Connect to SFTP".into(), "user@host:/folder, a Host from ~/.ssh/config, or sftp://host:port/folder", last, InputPurpose::Sftp { pane }, Some(n));
+                self.ask(tr!("sftp-title"), &tr!("sftp-hint"), last, InputPurpose::Sftp { pane }, Some(n));
             }
             PlacesOutcome::ForgetMount(point) => {
                 self.settings.remounts.retain(|r| r.point != point);
@@ -329,7 +330,7 @@ impl App {
             }
             PlacesOutcome::Unmount(place) => {
                 if self.mount_job.is_some() {
-                    return self.set_status("Still busy with the last drive", true);
+                    return self.set_status(tr!("drive-busy"), true);
                 }
                 // A pane showing the drive would keep it busy.
                 if let Some(point) = &place.path {
@@ -340,7 +341,7 @@ impl App {
                         }
                     }
                 }
-                self.set_status(format!("Unmounting {}…", place.name), false);
+                self.set_status(tr!("unmounting", name = &place.name), false);
                 self.mount_job = Some(MountJob { pane: self.active, name: place.name.clone(), sftp: None, rx: crate::places::unmount(&place) });
             }
             PlacesOutcome::Close => {}
@@ -350,13 +351,13 @@ impl App {
     /// Mounts an SFTP server with sshfs; asks for a password if its keys aren't enough.
     pub(crate) fn connect_sftp(&mut self, pane: usize, target: String, password: Option<String>) {
         if self.mount_job.is_some() {
-            return self.set_status("Still busy with the last drive", true);
+            return self.set_status(tr!("drive-busy"), true);
         }
         let name = match crate::places::Target::parse(&target) {
             Ok(t) => t.label,
             Err(e) => return self.set_status(e, true),
         };
-        self.set_status(format!("Connecting to {name}…"), false);
+        self.set_status(tr!("connecting", name = &name), false);
         let rx = crate::places::sftp_mount(&target, password);
         self.mount_job = Some(MountJob { pane, name, sftp: Some(target), rx });
     }
@@ -383,14 +384,14 @@ impl App {
                     self.settings.remounts.truncate(10);
                     self.dirty = true;
                 }
-                self.set_status(format!("Unmounted {}", job.name), false);
+                self.set_status(tr!("unmounted", name = &job.name), false);
             }
             Err(MountError::NeedsPassword) => {
                 let Some(target) = job.sftp else { return };
                 self.status = None;
-                self.ask(format!("Password for {}", job.name), "No ssh key let Duopane in. The password isn't saved.", String::new(), InputPurpose::SftpPassword { pane: job.pane, target }, None);
+                self.ask(tr!("sftp-password", name = &job.name), &tr!("sftp-password-hint"), String::new(), InputPurpose::SftpPassword { pane: job.pane, target }, None);
             }
-            Err(MountError::Failed(e)) => self.set_status(format!("Couldn't open {}: {e}", job.name), true),
+            Err(MountError::Failed(e)) => self.set_status(tr!("couldnt-open", name = &job.name, error = e.to_string()), true),
         }
     }
 
@@ -404,8 +405,8 @@ impl App {
 
     fn refuse_other_in_archive(&mut self) -> bool {
         if self.panes[self.dest_pane()].archive.is_some() {
-            let which = if self.on_stack() { "That pane" } else { "The other pane" };
-            self.set_status(format!("{which} is inside an archive; files can't be put into an archive that way yet"), true);
+            let msg = if self.on_stack() { tr!("that-pane-in-archive") } else { tr!("other-pane-in-archive") };
+            self.set_status(msg, true);
             return true;
         }
         false
@@ -416,7 +417,7 @@ impl App {
         let Some(e) = self.cursor_item() else { return };
         // A folder shows as a tree of everything below it.
         if e.is_dir && self.in_archive() {
-            return self.set_status("That's a folder inside the archive; Enter opens it", true);
+            return self.set_status(tr!("archive-folder-enter"), true);
         }
         crate::lister_load::set_tree_hidden(self.settings.show_hidden);
         let Some(path) = self.materialize(&e.path) else { return };
@@ -465,12 +466,12 @@ impl App {
 
     /// Alt+F5: pack the selection into an archive, Double Commander style.
     pub fn ask_pack(&mut self) {
-        if self.refuse_in_archive("Packing") || self.refuse_other_in_archive() {
+        if self.refuse_in_archive("doing-packing") || self.refuse_other_in_archive() {
             return;
         }
         let sources = self.picked();
         if sources.is_empty() {
-            return self.set_status("Nothing to pack here", true);
+            return self.set_status(tr!("nothing-to-pack"), true);
         }
         let name = if sources.len() == 1 {
             let s = &sources[0];
@@ -496,7 +497,7 @@ impl App {
         let archive = self.resolve_input_path(path);
         let Some(dir) = archive.parent().map(Path::to_path_buf) else { return };
         if let Err(e) = std::fs::create_dir_all(&dir) {
-            return self.set_status(format!("Couldn't create {}: {e}", dir.display()), true);
+            return self.set_status(tr!("couldnt-create", name = dir.display().to_string(), error = e.to_string()), true);
         }
         if separate && sources.len() > 1 {
             for s in sources {
@@ -511,12 +512,12 @@ impl App {
 
     /// Alt+F9: unpack the selected archives.
     pub fn ask_unpack(&mut self) {
-        if self.refuse_in_archive("Unpacking a nested archive") || self.refuse_other_in_archive() {
+        if self.refuse_in_archive("doing-unpacking-nested") || self.refuse_other_in_archive() {
             return;
         }
         let archives: Vec<PathBuf> = self.picked().into_iter().filter(|p| crate::archive::is_archive(p)).collect();
         if archives.is_empty() {
-            return self.set_status("Select a .zip, .tar, .tar.gz or .tgz file to unpack", true);
+            return self.set_status(tr!("unpack-what"), true);
         }
         let dest = tilde(&self.panes[self.dest_pane()].path);
         self.modal = Some(Modal::Unpack { archives, dest, into_folder: true, first: true });
@@ -525,14 +526,14 @@ impl App {
     pub(crate) fn submit_unpack(&mut self, archives: Vec<PathBuf>, dest: &str, into_folder: bool) {
         let dest = self.resolve_input_path(dest);
         if let Err(e) = std::fs::create_dir_all(&dest) {
-            return self.set_status(format!("Couldn't create {}: {e}", dest.display()), true);
+            return self.set_status(tr!("couldnt-create", name = dest.display().to_string(), error = e.to_string()), true);
         }
         self.start_job(JobSpec::Unpack { archives, dest, into_folder, policy: ConflictPolicy::Ask });
     }
 
     /// Ctrl+M: rename many files at once with patterns.
     pub fn ask_batch_rename(&mut self) {
-        if self.refuse_in_archive("Renaming") || self.refuse_in_results("Batch rename") {
+        if self.refuse_in_archive("doing-renaming") || self.refuse_in_results("doing-batch-rename") {
             return;
         }
         let pane = &self.panes[self.active];
@@ -542,7 +543,7 @@ impl App {
             pane.entries.iter().filter(|e| pane.selected.contains(&e.name)).collect()
         };
         if chosen.is_empty() {
-            return self.set_status("Nothing to rename here", true);
+            return self.set_status(tr!("nothing-to-rename"), true);
         }
         let items: Vec<crate::rename::Item> =
             chosen.iter().map(|e| crate::rename::Item { name: e.name.clone(), is_dir: e.is_dir, modified: e.modified }).collect();
@@ -589,7 +590,7 @@ impl App {
     pub(crate) fn apply_batch_rename(&mut self, dir: PathBuf, olds: Vec<String>, news: Vec<String>) {
         let pairs: Vec<(String, String)> = olds.into_iter().zip(news).filter(|(o, n)| o != n).collect();
         if pairs.is_empty() {
-            return self.set_status("Nothing changes with these settings", true);
+            return self.set_status(tr!("batch-no-change"), true);
         }
         let (done, errors) = Self::rename_pairs(&dir, &pairs);
         let n = done.len();
@@ -597,19 +598,19 @@ impl App {
         self.reload_all();
         if errors.is_empty() {
         } else {
-            self.set_status(format!("Renamed {n}, {} failed", errors.len()), true);
-            self.modal = Some(Modal::Message { title: "Some items couldn't be renamed".into(), text: errors.join("\n") });
+            self.set_status(tr!("batch-some-failed", done = n, failed = errors.len()), true);
+            self.modal = Some(Modal::Message { title: tr!("batch-failed-title"), text: errors.join("\n") });
         }
     }
 
     pub fn undo_batch_rename(&mut self) {
         let Some((dir, done)) = self.last_batch.take() else {
-            return self.set_status("No batch rename to undo", true);
+            return self.set_status(tr!("batch-nothing-to-undo"), true);
         };
         let (_, errors) = Self::rename_pairs(&dir, &done);
         self.reload_all();
         if !errors.is_empty() {
-            self.modal = Some(Modal::Message { title: "Some names couldn't be put back".into(), text: errors.join("\n") });
+            self.modal = Some(Modal::Message { title: tr!("batch-undo-failed-title"), text: errors.join("\n") });
         }
     }
 
@@ -631,13 +632,13 @@ impl App {
     pub fn ask_mask(&mut self, select: bool) {
         let last = self.settings.mask_history.first().cloned().unwrap_or_else(|| "*".into());
         let n = last.chars().count();
-        let title = if select { "Select by mask" } else { "Deselect by mask" };
-        let mut hint = "e.g. *.jpg;*.png   ·   *.txt | readme*   ·   end with / for folders".to_string();
+        let title = if select { tr!("mask-select") } else { tr!("mask-deselect") };
+        let mut hint = tr!("mask-hint");
         if self.settings.mask_history.len() > 1 {
-            hint = format!("Recent: {}", self.settings.mask_history.iter().take(5).cloned().collect::<Vec<_>>().join("   "));
+            hint = tr!("mask-recent", masks = self.settings.mask_history.iter().take(5).cloned().collect::<Vec<_>>().join("   "));
         }
         self.modal = Some(Modal::Input {
-            title: title.into(),
+            title,
             hint,
             text: last,
             purpose: InputPurpose::Mask { select },
@@ -653,7 +654,7 @@ impl App {
         self.dirty = true;
         let n = self.panes[self.active].select_by_mask(mask, select);
         if n == 0 {
-            self.set_status(format!("Nothing matches “{mask}” (end a mask with / to match folders)"), true);
+            self.set_status(tr!("mask-no-match", mask = &mask), true);
         }
     }
 
@@ -749,7 +750,7 @@ impl App {
     /// into other apps too; elsewhere their paths go on it as text.
     pub fn clip_files(&mut self, ctx: &egui::Context, cut: bool) {
         if self.in_archive() {
-            return self.set_status("Files inside an archive can't go on the clipboard yet; copy them out first (F5)", true);
+            return self.set_status(tr!("clipboard-archive"), true);
         }
         let paths = self.picked();
         if paths.is_empty() {
@@ -773,7 +774,7 @@ impl App {
             return;
         }
         self.last_paste = std::time::Instant::now();
-        if self.refuse_in_archive("Pasting") || self.refuse_in_results("Pasting") {
+        if self.refuse_in_archive("doing-pasting") || self.refuse_in_results("doing-pasting") {
             return;
         }
         let dest = self.panes[self.active].real_dir();
@@ -786,7 +787,7 @@ impl App {
         }
         match self.clip.clone() {
             Some(c) => self.paste_into(c, &dest),
-            None => self.set_status("Nothing to paste: copy files with Ctrl+C first", true),
+            None => self.set_status(tr!("nothing-to-paste"), true),
         }
     }
 
@@ -795,7 +796,7 @@ impl App {
     pub(crate) fn paste_into(&mut self, clip: crate::app::Clip, dest: &Path) {
         let paths: Vec<PathBuf> = clip.paths.into_iter().filter(|p| p.symlink_metadata().is_ok()).collect();
         if paths.is_empty() {
-            return self.set_status("The files on the clipboard are gone", true);
+            return self.set_status(tr!("clipboard-gone"), true);
         }
         if clip.cut {
             // Moved once; the clipboard no longer offers them.
@@ -823,7 +824,7 @@ impl App {
         if self.settings.bookmarks.len() != before {
             self.dirty = true;
         } else {
-            self.set_status("This folder isn't bookmarked", true);
+            self.set_status(tr!("not-bookmarked"), true);
         }
     }
 
@@ -839,7 +840,7 @@ impl App {
         }
         let sources = self.panes[self.active].targets();
         if sources.is_empty() {
-            return self.set_status("Nothing to copy here", true);
+            return self.set_status(tr!("nothing-to-copy"), true);
         }
         if self.refuse_other_in_archive() {
             return;
@@ -854,16 +855,16 @@ impl App {
         let dest = tilde(dest);
         if let Some((pane, a)) = from.map(|i| &self.panes[i]).and_then(|p| p.archive.as_ref().map(|a| (p, a))) {
             if mv {
-                return self.set_status("Moving out of an archive isn't possible; F5 copies files out", true);
+                return self.set_status(tr!("move-out-of-archive"), true);
             }
             let items: Vec<String> = sources.iter().filter_map(|p| pane.inner_path(p)).collect();
             let base = pane.inner_path(&pane.path).unwrap_or_default();
             let purpose = InputPurpose::Extract { archive: a.file.clone(), items, base };
-            let title = format!("Copy {} out of the archive to:", describe(&sources));
-            return self.ask(title, "Folder", dest, purpose, None);
+            let title = tr!("extract-to", what = describe(&sources));
+            return self.ask(title, &tr!("hint-folder"), dest, purpose, None);
         }
-        let title = format!("{} {} to:", if mv { "Move" } else { "Copy" }, describe(&sources));
-        self.ask(title, "Folder (or a new name)", dest, InputPurpose::Transfer { mv, sources, from_stack }, None);
+        let title = if mv { tr!("move-to", what = describe(&sources)) } else { tr!("copy-to", what = describe(&sources)) };
+        self.ask(title, &tr!("hint-folder-or-name"), dest, InputPurpose::Transfer { mv, sources, from_stack }, None);
     }
 
     /// Files dragged with the mouse and dropped on a pane or a folder in one.
@@ -871,7 +872,7 @@ impl App {
     /// so a stray drop never moves anything by itself.
     pub(crate) fn drop_files(&mut self, from: Option<usize>, to: usize, sources: Vec<PathBuf>, dest: PathBuf, mv: bool) {
         if self.panes[to].archive.is_some() {
-            return self.set_status("Files can't be put into an archive that way yet", true);
+            return self.set_status(tr!("into-archive"), true);
         }
         // Dropped on itself, or into the folder it's already in: nothing to do.
         let sources: Vec<PathBuf> = sources.into_iter().filter(|s| *s != dest && s.parent() != Some(dest.as_path())).collect();
@@ -889,11 +890,11 @@ impl App {
     pub fn drag_out(&mut self) {
         let targets = self.picked();
         if targets.is_empty() {
-            return self.set_status("Nothing to drag here", true);
+            return self.set_status(tr!("nothing-to-drag"), true);
         }
         // Not plain "dragon": on KDE that's the Dragon Player video player.
         let Some(helper) = ["ripdrag", "dragon-drop", "xdragon"].into_iter().find(|c| find_in_path(c)) else {
-            return self.set_status("Dragging to other apps needs ripdrag or dragon-drop installed", true);
+            return self.set_status(tr!("drag-needs-helper"), true);
         };
         let mut paths = Vec::new();
         for t in &targets {
@@ -911,12 +912,12 @@ impl App {
         }
         match cmd.args(&paths).spawn_reaped() {
             Ok(()) => {},
-            Err(e) => self.set_status(format!("Couldn't start {helper}: {e}"), true),
+            Err(e) => self.set_status(tr!("couldnt-start", name = helper, error = e.to_string()), true),
         }
     }
 
     pub fn ask_rename(&mut self) {
-        if self.refuse_in_archive("Renaming") {
+        if self.refuse_in_archive("doing-renaming") {
             return;
         }
         // With several files selected, rename them all at once (not in search
@@ -933,34 +934,34 @@ impl App {
             Some(i) if i > 0 && !e.is_dir => name[..i].chars().count(),
             _ => name.chars().count(),
         };
-        let title = format!("Rename “{name}” to:");
-        self.ask(title, "New name", name, InputPurpose::Rename(e.path), Some(stem_len));
+        let title = tr!("rename-to", name = &name);
+        self.ask(title, &tr!("hint-new-name"), name, InputPurpose::Rename(e.path), Some(stem_len));
     }
 
     pub fn ask_new_folder(&mut self) {
-        if self.refuse_in_archive("Making a folder") || self.refuse_in_results("Making a folder") {
+        if self.refuse_in_archive("doing-making-folder") || self.refuse_in_results("doing-making-folder") {
             return;
         }
-        self.ask("New folder".into(), "Folder name (a/b/c makes nested folders)", String::new(), InputPurpose::NewFolder, None);
+        self.ask(tr!("new-folder"), &tr!("new-folder-hint"), String::new(), InputPurpose::NewFolder, None);
     }
 
     pub fn ask_new_file(&mut self) {
-        if self.refuse_in_archive("Making a file") || self.refuse_in_results("Making a file") {
+        if self.refuse_in_archive("doing-making-file") || self.refuse_in_results("doing-making-file") {
             return;
         }
-        self.ask("New file".into(), "File name", String::new(), InputPurpose::NewFile, None);
+        self.ask(tr!("new-file"), &tr!("new-file-hint"), String::new(), InputPurpose::NewFile, None);
     }
 
     pub fn edit_cursor(&mut self) {
         let Some(e) = self.cursor_item() else { return };
         if e.is_dir {
-            return self.set_status("That's a folder; press Enter to open it", true);
+            return self.set_status(tr!("folder-enter"), true);
         }
         let in_archive = self.in_archive();
         let Some(path) = self.materialize(&e.path) else { return };
         self.edit_in_editor(&path);
         if in_archive {
-            self.set_status("Editing a temporary copy: changes won't go back into the archive", false);
+            self.set_status(tr!("edit-temp-copy"), false);
         }
     }
 
@@ -977,12 +978,12 @@ impl App {
                 .map_err(|e| e.to_string())
         };
         if let Err(e) = res {
-            self.set_status(format!("Couldn't open an editor: {e}"), true);
+            self.set_status(tr!("couldnt-open-editor", error = e.to_string()), true);
         }
     }
 
     pub fn ask_delete(&mut self, permanent: bool) {
-        if self.refuse_in_archive("Deleting") {
+        if self.refuse_in_archive("doing-deleting") {
             return;
         }
         let paths = self.picked();
@@ -995,14 +996,14 @@ impl App {
             return self.start_job(spec);
         }
         let (title, message, button) = if permanent {
-            ("Delete permanently", format!("Permanently delete {what}? This can't be undone."), "Delete")
+            (tr!("delete-title"), tr!("delete-question", what = &what), tr!("delete-button"))
         } else {
-            ("Move to trash", format!("Move {what} to the trash?"), "Move to trash")
+            (tr!("trash-title"), tr!("trash-question", what = &what), tr!("trash-title"))
         };
         self.modal = Some(Modal::Confirm {
-            title: title.into(),
+            title,
             message,
-            buttons: vec![(button.into(), Some(crate::app::Confirmed::Job(spec))), ("Cancel".into(), None)],
+            buttons: vec![(button, Some(crate::app::Confirmed::Job(spec))), (tr!("cancel"), None)],
             focus: 0,
         });
     }
@@ -1023,12 +1024,12 @@ impl App {
                 ];
                 match candidates.iter().find(|c| find_in_path(c)) {
                     Some(t) => Process::new(t).current_dir(&dir).spawn_reaped(),
-                    None => return self.set_status("No terminal found; set \"terminal\" in the settings file", true),
+                    None => return self.set_status(tr!("no-terminal"), true),
                 }
             }
         };
         if let Err(e) = res {
-            self.set_status(format!("Couldn't open a terminal: {e}"), true);
+            self.set_status(tr!("couldnt-open-terminal", error = e.to_string()), true);
         }
     }
 
@@ -1040,7 +1041,7 @@ impl App {
         if self.in_archive() {
             let pane = &self.panes[self.active];
             let bytes: u64 = targets.iter().map(|p| pane.archive_size(p)).sum();
-            return self.set_status(format!("{}: {} (unpacked)", plural(targets.len(), "item"), crate::pane::human_size(bytes)), false);
+            return self.set_status(tr!("size-unpacked", count = targets.len(), size = crate::pane::human_size(bytes)), false);
         }
         let (tx, rx) = mpsc::channel();
         let n = targets.len();
@@ -1049,7 +1050,7 @@ impl App {
             let _ = tx.send((n, total));
         });
         self.size_rx = Some(rx);
-        self.set_status("Calculating size…", false);
+        self.set_status(tr!("calculating-size"), false);
     }
 
     pub fn cancel_job(&mut self) {
@@ -1062,7 +1063,7 @@ impl App {
     pub fn edit_settings(&mut self) {
         self.store_pane_state();
         if let Err(e) = self.settings.save() {
-            return self.set_status(format!("Couldn't write settings: {e}"), true);
+            return self.set_status(tr!("couldnt-write-settings", error = e.to_string()), true);
         }
         self.edit_in_editor(&Settings::file());
     }
@@ -1075,6 +1076,7 @@ impl App {
         self.settings = s;
         theme::apply(ctx, &self.settings);
         crate::pane::set_collation(self.settings.sort_language);
+        self.set_language();
         let show = self.settings.show_hidden;
         for p in &mut self.panes {
             p.show_dotdot = self.settings.show_dotdot;
@@ -1094,24 +1096,24 @@ impl App {
 
     pub fn show_help(&mut self) {
         let mut lines = vec![
-            "Up / Down / PgUp / PgDn / Home / End — move (hold Shift to select)".to_string(),
-            "Space or Insert — select / deselect the item under the cursor".to_string(),
-            "Numpad + / - / * — select by mask, deselect by mask, invert selection".to_string(),
-            "Mouse back / forward buttons — go up / down the folder tree".to_string(),
-            "Type letters — jump to a matching name".to_string(),
-            "Escape — clear the selection".to_string(),
-            "Ctrl+click / Shift+click — select with the mouse; right-click for a menu".to_string(),
+            tr!("help-move"),
+            tr!("help-select"),
+            tr!("help-numpad"),
+            tr!("help-mouse-buttons"),
+            tr!("help-type"),
+            tr!("help-escape"),
+            tr!("help-click"),
             String::new(),
         ];
         for (i, c) in self.commands.iter().enumerate() {
             let keys = self.keys_for(CmdRef::Builtin(i));
             if !keys.is_empty() {
-                lines.push(format!("{keys} — {}", c.title));
+                lines.push(format!("{keys}: {}", c.title));
             }
         }
         lines.push(String::new());
-        lines.push(format!("Settings file: {}", Settings::file().display()));
-        self.modal = Some(Modal::Message { title: "Keyboard shortcuts".into(), text: lines.join("\n") });
+        lines.push(tr!("help-settings-file", path = Settings::file().display().to_string()));
+        self.modal = Some(Modal::Message { title: tr!("help-title"), text: lines.join("\n") });
     }
 
     pub fn open_palette(&mut self) {
@@ -1202,7 +1204,7 @@ impl App {
             .spawn_reaped();
         match res {
             Ok(_) => {},
-            Err(e) => self.set_status(format!("“{}” failed: {e}", c.title), true),
+            Err(e) => self.set_status(tr!("custom-failed", name = &c.title, error = e.to_string()), true),
         }
     }
 
@@ -1229,7 +1231,7 @@ impl App {
                         p.reload();
                         p.set_cursor_to_name(&first);
                     }
-                    Err(e) => self.set_status(format!("Couldn't create the folder: {e}"), true),
+                    Err(e) => self.set_status(tr!("couldnt-create-folder", error = e.to_string()), true),
                 }
             }
             InputPurpose::NewFile => {
@@ -1246,14 +1248,14 @@ impl App {
                         }
                         self.edit_in_editor(&path);
                     }
-                    Err(e) => self.set_status(format!("Couldn't create the file: {e}"), true),
+                    Err(e) => self.set_status(tr!("couldnt-create-file", error = e.to_string()), true),
                 }
             }
             InputPurpose::Transfer { mv, sources, from_stack } => self.prepare_transfer(mv, sources, &text, from_stack),
             InputPurpose::Extract { archive, items, base } => {
                 let dest = self.resolve_input_path(&text);
                 if let Err(e) = std::fs::create_dir_all(&dest) {
-                    return self.set_status(format!("Couldn't create {text}: {e}"), true);
+                    return self.set_status(tr!("couldnt-create", name = &text, error = e.to_string()), true);
                 }
                 self.start_job(JobSpec::Extract { archive, items, base, dest, policy: ConflictPolicy::Ask });
             }
@@ -1264,7 +1266,7 @@ impl App {
 
     fn rename(&mut self, from: &Path, text: &str) {
         if text.contains('/') {
-            return self.set_status("A name can't contain “/”", true);
+            return self.set_status(tr!("name-no-slash"), true);
         }
         let to = from.parent().unwrap_or(Path::new("/")).join(text);
         if to == from {
@@ -1276,7 +1278,7 @@ impl App {
         let only_case_changed = from.file_name().map(|n| n.to_string_lossy().to_lowercase()) == Some(text.to_lowercase())
             && crate::fs_ops::same_entry(from, &to);
         if to.symlink_metadata().is_ok() && !only_case_changed {
-            return self.set_status(format!("“{text}” already exists"), true);
+            return self.set_status(tr!("already-exists", name = &text), true);
         }
         match std::fs::rename(from, &to) {
             Ok(()) => {
@@ -1293,7 +1295,7 @@ impl App {
                 let other = self.other();
                 self.panes[other].reload();
             }
-            Err(e) => self.set_status(format!("Couldn't rename: {e}"), true),
+            Err(e) => self.set_status(tr!("couldnt-rename", error = e.to_string()), true),
         }
     }
 
@@ -1307,11 +1309,11 @@ impl App {
         } else if sources.len() == 1 {
             match dest.parent() {
                 Some(parent) if parent.is_dir() => vec![(sources[0].clone(), dest.clone())],
-                _ => return self.set_status(format!("Folder doesn't exist: {text}"), true),
+                _ => return self.set_status(tr!("no-such-folder", path = &text), true),
             }
         } else {
             if let Err(e) = std::fs::create_dir_all(&dest) {
-                return self.set_status(format!("Couldn't create {text}: {e}"), true);
+                return self.set_status(tr!("couldnt-create", name = &text, error = e.to_string()), true);
             }
             into(&dest)
         };
@@ -1330,7 +1332,7 @@ impl App {
             })
             .collect();
         if items.is_empty() {
-            return self.set_status("Nothing to do: it's already there", true);
+            return self.set_status(tr!("already-there"), true);
         }
         if from_stack && !mv {
             self.stack_copying.extend(items.iter().map(|(s, _)| s.clone()));
@@ -1399,7 +1401,7 @@ fn make_temp_area() -> Result<PathBuf, String> {
             Err(e) => err = e.to_string(),
         }
     }
-    Err(format!("couldn't make a temporary folder: {err}"))
+    Err(tr!("couldnt-make-temp", error = err.to_string()))
 }
 
 impl App {
@@ -1412,7 +1414,7 @@ impl App {
             self.dirty = true;
             return;
         }
-        if self.refuse_in_archive("Putting files on the stack") {
+        if self.refuse_in_archive("doing-stacking") {
             return;
         }
         let paths = self.panes[self.active].targets();
@@ -1427,7 +1429,7 @@ impl App {
         if self.stack_view.focused {
             self.stack_view.focused = false;
         } else if self.settings.stack.is_empty() {
-            self.set_status("The stack is empty: Ctrl+G puts the selected files on it", true);
+            self.set_status(tr!("stack-empty"), true);
         } else {
             self.stack_view.focused = true;
             self.quick.clear();
@@ -1439,10 +1441,10 @@ impl App {
         // Things from the stack go to the active pane, when it's a plain folder.
         let pane = &self.panes[self.active];
         let side = match (self.settings.stacked_panes, self.active) {
-            (false, 0) => "left pane",
-            (false, _) => "right pane",
-            (true, 0) => "top pane",
-            (true, _) => "bottom pane",
+            (false, 0) => tr!("pane-left"),
+            (false, _) => tr!("pane-right"),
+            (true, 0) => tr!("pane-top"),
+            (true, _) => tr!("pane-bottom"),
         };
         let dest = (pane.archive.is_none() && pane.results.is_none()).then(|| crate::stack::Dest { path: pane.path.clone(), side });
         let (changed, action) = self.stack_view.ui(root, &mut self.settings.stack, self.settings.font_size, dest);
@@ -1484,16 +1486,16 @@ impl App {
                     return;
                 }
                 if self.panes[to].archive.is_some() {
-                    return self.set_status("That pane is inside an archive; files can't be put into an archive that way yet", true);
+                    return self.set_status(tr!("that-pane-in-archive"), true);
                 }
                 if self.panes[to].results.is_some() {
-                    return self.set_status("That pane shows search results; open a folder there first", true);
+                    return self.set_status(tr!("that-pane-results"), true);
                 }
                 let dest = self.panes[to].path.clone();
                 // Already in that folder: nothing to copy or move.
                 let paths: Vec<PathBuf> = paths.into_iter().filter(|p| p.parent() != Some(dest.as_path())).collect();
                 if paths.is_empty() {
-                    return self.set_status("It's already in that folder", true);
+                    return self.set_status(tr!("stack-already-in-folder"), true);
                 }
                 self.ask_transfer_to(mv, paths, &dest, None, true);
             }
@@ -1504,12 +1506,12 @@ impl App {
     pub fn ask_clear_stack(&mut self) {
         let n = self.settings.stack.len();
         if n == 0 {
-            return self.set_status("The stack is already empty", false);
+            return self.set_status(tr!("stack-already-empty"), false);
         }
         self.modal = Some(Modal::Confirm {
-            title: "Clear the stack".into(),
-            message: format!("Take {} off the stack? The files stay where they are.", plural(n, "item")),
-            buttons: vec![("Clear".into(), Some(crate::app::Confirmed::ClearStack)), ("Cancel".into(), None)],
+            title: tr!("stack-clear-title"),
+            message: tr!("stack-clear-question", count = n),
+            buttons: vec![(tr!("stack-clear"), Some(crate::app::Confirmed::ClearStack)), (tr!("cancel"), None)],
             focus: 0,
         });
     }
@@ -1564,7 +1566,7 @@ impl App {
     pub fn compare_panes(&mut self) {
         let (l, r) = crate::pane::compare(&self.panes[0], &self.panes[1]);
         if l.is_empty() && r.is_empty() {
-            self.set_status("Both folders hold the same files", false);
+            self.set_status(tr!("compare-same"), false);
         }
         self.panes[0].selected = l;
         self.panes[1].selected = r;
@@ -1577,7 +1579,7 @@ impl App {
 
     /// Shift+F5: a copy next to the original, under a name you choose.
     pub fn ask_copy_in_place(&mut self) {
-        if self.refuse_in_archive("Copying in place") {
+        if self.refuse_in_archive("doing-copy-in-place") {
             return;
         }
         let Some(e) = self.cursor_item().filter(|e| !e.is_up()) else { return };
@@ -1588,16 +1590,16 @@ impl App {
             Some(i) if i > 0 && !e.is_dir => name[..i].chars().count(),
             _ => name.chars().count(),
         };
-        self.ask(format!("Copy “{original}” as:"), "New name, in the same folder", name, InputPurpose::CopyInPlace(e.path), Some(stem_len));
+        self.ask(tr!("copy-as", name = &original), &tr!("copy-as-hint"), name, InputPurpose::CopyInPlace(e.path), Some(stem_len));
     }
 
     pub(crate) fn copy_in_place(&mut self, from: PathBuf, text: &str) {
         if text.contains('/') {
-            return self.set_status("A name can't contain “/”", true);
+            return self.set_status(tr!("name-no-slash"), true);
         }
         let to = from.parent().unwrap_or(Path::new("/")).join(text);
         if to == from {
-            return self.set_status("Nothing to do: it's already there", true);
+            return self.set_status(tr!("already-there"), true);
         }
         let p = &mut self.panes[self.active];
         p.want_cursor = Some(text.to_string());
@@ -1608,14 +1610,14 @@ impl App {
     /// overwritten: a file whose place is taken again stays in the trash.
     pub fn restore_trashed(&mut self) {
         if self.last_trashed.is_empty() {
-            return self.set_status("Nothing to put back: nothing was moved to the trash since Duopane started", true);
+            return self.set_status(tr!("nothing-to-restore"), true);
         }
         match restore_from_trash(&self.last_trashed) {
             Ok(left) => {
                 self.last_trashed.clear();
                 self.reload_all();
                 if !left.is_empty() {
-                    self.modal = Some(Modal::Message { title: "Some items stay in the trash".into(), text: left.join("\n") });
+                    self.modal = Some(Modal::Message { title: tr!("restore-failed-title"), text: left.join("\n") });
                 }
             }
             Err(e) => self.set_status(e, true),
@@ -1626,9 +1628,9 @@ impl App {
     pub fn checksum(&mut self, ctx: &egui::Context) {
         let Some(e) = self.cursor_item().filter(|e| !e.is_up()) else { return };
         if e.is_dir {
-            return self.set_status("Checksums are for files, not folders", true);
+            return self.set_status(tr!("checksum-not-folders"), true);
         }
-        if self.refuse_in_archive("Taking a checksum") {
+        if self.refuse_in_archive("doing-checksum") {
             return;
         }
         if let Some((_, cancel)) = self.checksum.take() {
@@ -1643,12 +1645,12 @@ impl App {
             ctx.request_repaint();
         });
         self.checksum = Some((rx, cancel));
-        self.set_status("Calculating checksum…", false);
+        self.set_status(tr!("calculating-checksum"), false);
     }
 
     /// Alt+Enter.
     pub fn properties(&mut self) {
-        if self.refuse_in_archive("Properties") {
+        if self.refuse_in_archive("doing-properties") {
             return;
         }
         let Some(e) = self.cursor_item() else { return };
@@ -1661,15 +1663,15 @@ impl App {
 /// ones that couldn't be, with the reason.
 #[cfg(any(target_os = "windows", all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android"))))]
 fn restore_from_trash(paths: &[PathBuf]) -> Result<Vec<String>, String> {
-    let items = trash::os_limited::list().map_err(|e| format!("Couldn't read the trash: {e}"))?;
+    let items = trash::os_limited::list().map_err(|e| tr!("couldnt-read-trash", error = e.to_string()))?;
     let mut left = Vec::new();
     for (path, item) in pick_restores(items, paths) {
         let Some(item) = item else {
-            left.push(format!("{}: not in the trash any more", tilde(&path)));
+            left.push(tr!("restore-gone", path = tilde(&path)));
             continue;
         };
         if path.symlink_metadata().is_ok() {
-            left.push(format!("{}: something else has that name now", tilde(&path)));
+            left.push(tr!("restore-taken", path = tilde(&path)));
             continue;
         }
         if let Err(e) = trash::os_limited::restore_all([item]) {
@@ -1681,7 +1683,7 @@ fn restore_from_trash(paths: &[PathBuf]) -> Result<Vec<String>, String> {
 
 #[cfg(not(any(target_os = "windows", all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android")))))]
 fn restore_from_trash(_: &[PathBuf]) -> Result<Vec<String>, String> {
-    Err("Putting files back from the trash isn't possible on this system yet".into())
+    Err(tr!("restore-unsupported"))
 }
 
 /// For each path, its most recently trashed copy (if the trash still has one).

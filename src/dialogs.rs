@@ -1,6 +1,7 @@
 //! Pop-up dialogs: text input, confirmations, messages and the
 //! searchable list used by "Go to" and the command palette.
 
+use crate::i18n::tr;
 use crate::app::{expand_tilde, subdirs, tilde, Action, App, CmdRef, InputPurpose, Modal};
 use crate::fs_ops::{ConflictPolicy, FileInfo, Reply};
 use crate::fuzzy;
@@ -117,14 +118,19 @@ pub fn dir_item(p: PathBuf, boost: i32) -> PaletteItem {
     PaletteItem { title, detail: tilde(&p), target: PaletteTarget::Dir(p), boost }
 }
 
-pub(crate) fn dialog<'a>(title: &str) -> egui::Window<'a> {
+/// How far below the window's top edge dialogs start: 120 points, less in a short window.
+pub(crate) fn dialog_top(ctx: &egui::Context) -> f32 {
+    (ctx.content_rect().height() * 0.1).clamp(12.0, 120.0)
+}
+
+pub(crate) fn dialog<'a>(ctx: &egui::Context, title: &str) -> egui::Window<'a> {
     egui::Window::new(title.to_string())
         .id(egui::Id::unique("modal_dialog"))
         .collapsible(false)
         .resizable(false)
         .order(egui::Order::Foreground)
         .fade_in(false)
-        .anchor(Align2::CENTER_TOP, vec2(0.0, 120.0))
+        .anchor(Align2::CENTER_TOP, vec2(0.0, dialog_top(ctx)))
 }
 
 fn enter_esc(ctx: &egui::Context) -> (bool, bool) {
@@ -175,7 +181,7 @@ impl App {
                     ctx.memory_mut(|m| m.request_focus(id));
                     *first = false;
                 }
-                dialog(title).show(ctx, |ui| {
+                dialog(ctx, title).show(ctx, |ui| {
                     ui.set_width(520.0);
                     let out = egui::TextEdit::singleline(text)
                         .id(id)
@@ -192,13 +198,13 @@ impl App {
                     }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        if ui.button("OK").clicked() {
+                        if ui.button(tr!("ok")).clicked() {
                             input_ok = true;
                         }
-                        if ui.button("Cancel").clicked() {
+                        if ui.button(tr!("cancel")).clicked() {
                             close = true;
                         }
-                        ui.label(egui::RichText::new("Enter to confirm, Esc to cancel").color(theme::c().dim).small());
+                        ui.label(egui::RichText::new(tr!("input-hint")).color(theme::c().dim).small());
                     });
                 });
             }
@@ -214,14 +220,14 @@ impl App {
                     }
                 });
                 let mut chosen: Option<usize> = if enter { Some(*focus) } else { None };
-                dialog(title).show(ctx, |ui| {
+                dialog(ctx, title).show(ctx, |ui| {
                     ui.set_width(440.0);
                     ui.label(message.as_str());
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         for (i, (label, _)) in buttons.iter().enumerate() {
                             let b = if i == *focus {
-                                egui::Button::new(egui::RichText::new(label.as_str()).strong())
+                                egui::Button::new(egui::RichText::new(label.as_str()).strong().color(theme::on_bar(theme::c().text)))
                                     .fill(theme::c().cursor)
                                     .stroke(egui::Stroke::new(1.0_f32, theme::c().accent))
                             } else {
@@ -233,7 +239,7 @@ impl App {
                         }
                     });
                     ui.add_space(4.0);
-                    ui.label(egui::RichText::new("←/→ or Tab choose, Enter picks, Esc cancels").color(theme::c().dim).small());
+                    ui.label(egui::RichText::new(tr!("confirm-hint")).color(theme::c().dim).small());
                 });
                 if esc {
                     close = true;
@@ -267,13 +273,14 @@ impl App {
             Modal::Message { title, text } => {
                 let (enter, esc) = enter_esc(ctx);
                 close = enter || esc;
-                dialog(title).show(ctx, |ui| {
+                dialog(ctx, title).show(ctx, |ui| {
                     ui.set_width(560.0);
-                    egui::ScrollArea::vertical().max_height(440.0).show(ui, |ui| {
+                    // Full width, so the scroll bar sits at the dialog's edge.
+                    egui::ScrollArea::vertical().max_height(440.0).auto_shrink([false, true]).show(ui, |ui| {
                         ui.label(text.as_str());
                     });
                     ui.add_space(8.0);
-                    if ui.button("Close").clicked() {
+                    if ui.button(tr!("close")).clicked() {
                         close = true;
                     }
                 });
@@ -287,44 +294,44 @@ impl App {
                     ctx.memory_mut(|m| m.request_focus(name_id));
                 }
                 let th = theme::c();
-                let title = format!("Batch rename {}", crate::app::plural(items.len(), "item"));
-                dialog(&title).show(ctx, |ui| {
+                let title = tr!("batch-title", count = items.len());
+                dialog(ctx, &title).show(ctx, |ui| {
                     ui.set_width((ctx.content_rect().width() - 60.0).clamp(400.0, 900.0));
                     egui::Grid::new("batch").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
-                        ui.label("Name");
+                        ui.label(tr!("batch-name"));
                         ui.add(egui::TextEdit::singleline(&mut rules.name_mask).id(name_id).desired_width(300.0));
                         ui.end_row();
-                        ui.label("Extension");
+                        ui.label(tr!("batch-extension"));
                         ui.add(egui::TextEdit::singleline(&mut rules.ext_mask).desired_width(300.0));
                         ui.end_row();
-                        ui.label("Find");
+                        ui.label(tr!("batch-find"));
                         ui.horizontal(|ui| {
                             ui.add(egui::TextEdit::singleline(&mut rules.find).desired_width(200.0));
-                            ui.label("replace with");
+                            ui.label(tr!("batch-replace"));
                             ui.add(egui::TextEdit::singleline(&mut rules.replace).desired_width(200.0));
-                            ui.checkbox(&mut rules.regex, "Regular expression");
+                            ui.checkbox(&mut rules.regex, tr!("batch-regex"));
                         });
                         ui.end_row();
-                        ui.label("Case");
+                        ui.label(tr!("batch-case"));
                         egui::ComboBox::from_id_salt("batch_case").selected_text(rules.case.label()).show_ui(ui, |ui| {
                             for c in crate::rename::Case::ALL {
                                 ui.selectable_value(&mut rules.case, c, c.label());
                             }
                         });
                         ui.end_row();
-                        ui.label("Counter [C]");
+                        ui.label(tr!("batch-counter"));
                         ui.horizontal(|ui| {
-                            ui.label("start");
+                            ui.label(tr!("batch-start"));
                             ui.add(egui::DragValue::new(&mut rules.counter_start));
-                            ui.label("step");
+                            ui.label(tr!("batch-step"));
                             ui.add(egui::DragValue::new(&mut rules.counter_step));
-                            ui.label("digits");
+                            ui.label(tr!("batch-digits"));
                             ui.add(egui::DragValue::new(&mut rules.counter_width).range(1..=12));
                         });
                         ui.end_row();
                     });
                     ui.label(
-                        egui::RichText::new("[N] name · [N2-5] its characters 2–5 · [E] extension · [C] counter · [P] folder · [Y] [M] [D] [h] [m] [s] date and time")
+                        egui::RichText::new(tr!("batch-patterns"))
                             .color(th.dim)
                             .small(),
                     );
@@ -333,7 +340,7 @@ impl App {
                     let preview = crate::rename::new_names(items, rules);
                     let probs = match &preview {
                         Ok(n) => crate::rename::problems(&olds, n, others),
-                        Err(_) => vec![Some("error"); olds.len()],
+                        Err(_) => vec![Some("batch-error"); olds.len()],
                     };
                     let ok = preview.is_ok() && probs.iter().all(|p| p.is_none());
                     // Two fixed columns; long names are shortened (hover for the whole name).
@@ -351,7 +358,7 @@ impl App {
                             }
                         });
                     };
-                    row(ui, egui::RichText::new("Old name").color(th.dim), egui::RichText::new("New name").color(th.dim), egui::RichText::new(""));
+                    row(ui, egui::RichText::new(tr!("batch-old-name")).color(th.dim), egui::RichText::new(tr!("batch-new-name")).color(th.dim), egui::RichText::new(""));
                     egui::ScrollArea::vertical().max_height(320.0).auto_shrink([false, true]).show(ui, |ui| {
                         for (i, old) in olds.iter().enumerate() {
                             let new = match &preview {
@@ -361,7 +368,7 @@ impl App {
                                 }
                                 Err(_) => egui::RichText::new(""),
                             };
-                            let note = egui::RichText::new(probs.get(i).copied().flatten().unwrap_or("")).color(th.error).small();
+                            let note = egui::RichText::new(probs.get(i).copied().flatten().map(tr).unwrap_or_default()).color(th.error).small();
                             row(ui, egui::RichText::new(old), new, note);
                         }
                     });
@@ -370,13 +377,13 @@ impl App {
                     }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        if ui.add_enabled(ok, egui::Button::new("Rename")).clicked() {
+                        if ui.add_enabled(ok, egui::Button::new(tr!("batch-rename"))).clicked() {
                             batch_ok = true;
                         }
-                        if ui.button("Cancel").clicked() {
+                        if ui.button(tr!("cancel")).clicked() {
                             close = true;
                         }
-                        ui.label(egui::RichText::new("Enter renames, Esc cancels · undo from the command palette").color(th.dim).small());
+                        ui.label(egui::RichText::new(tr!("batch-hint")).color(th.dim).small());
                     });
                     if enter && ok {
                         batch_ok = true;
@@ -392,14 +399,14 @@ impl App {
                     // Windows spend their first frame measuring themselves; keep asking.
                     ctx.memory_mut(|m| m.request_focus(id));
                 }
-                let title = format!("Pack {}", crate::app::describe(sources));
-                dialog(&title).show(ctx, |ui| {
+                let title = tr!("pack-title", what = crate::app::describe(sources));
+                dialog(ctx, &title).show(ctx, |ui| {
                     ui.set_width(560.0);
-                    ui.label("Archive:");
+                    ui.label(tr!("pack-archive"));
                     ui.add(egui::TextEdit::singleline(path).id(id).desired_width(f32::INFINITY));
                     ui.add_space(8.0);
                     egui::Grid::new("pack").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
-                        ui.label("Format");
+                        ui.label(tr!("pack-format"));
                         ui.horizontal(|ui| {
                             for f in crate::archive::Format::ALL {
                                 if ui.radio(*format == f, f.label()).clicked() && *format != f {
@@ -411,9 +418,9 @@ impl App {
                         });
                         ui.end_row();
                         if format.compresses() {
-                            ui.label("Compression");
+                            ui.label(tr!("pack-compression"));
                             ui.horizontal(|ui| {
-                                for (l, name) in [(1, "Fast"), (6, "Normal"), (9, "Best")] {
+                                for (l, name) in [(1, tr!("pack-fast")), (6, tr!("pack-normal")), (9, tr!("pack-best"))] {
                                     if ui.radio(*level == l, name).clicked() {
                                         *level = l;
                                     }
@@ -424,22 +431,22 @@ impl App {
                     });
                     ui.add_space(6.0);
                     if sources.len() > 1 {
-                        ui.checkbox(separate, "One archive per item");
+                        ui.checkbox(separate, tr!("pack-separate"));
                     }
-                    ui.checkbox(delete_after, "Delete the originals afterwards (move into the archive)");
+                    ui.checkbox(delete_after, tr!("pack-delete-after"));
                     let th = theme::c();
                     if !*separate && expand_tilde(path.trim()).exists() {
-                        ui.label(egui::RichText::new("An archive with this name exists and will be replaced.").color(th.error).small());
+                        ui.label(egui::RichText::new(tr!("pack-exists")).color(th.error).small());
                     }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        if ui.button("Pack").clicked() {
+                        if ui.button(tr!("pack-button")).clicked() {
                             pack_ok = true;
                         }
-                        if ui.button("Cancel").clicked() {
+                        if ui.button(tr!("cancel")).clicked() {
                             close = true;
                         }
-                        ui.label(egui::RichText::new("Enter to pack, Esc to cancel").color(th.dim).small());
+                        ui.label(egui::RichText::new(tr!("pack-hint")).color(th.dim).small());
                     });
                 });
             }
@@ -452,23 +459,23 @@ impl App {
                     // Windows spend their first frame measuring themselves; keep asking.
                     ctx.memory_mut(|m| m.request_focus(id));
                 }
-                let title = format!("Unpack {}", crate::app::describe(archives));
-                dialog(&title).show(ctx, |ui| {
+                let title = tr!("unpack-title", what = crate::app::describe(archives));
+                dialog(ctx, &title).show(ctx, |ui| {
                     ui.set_width(560.0);
-                    ui.label("Unpack to:");
+                    ui.label(tr!("unpack-to"));
                     ui.add(egui::TextEdit::singleline(dest).id(id).desired_width(f32::INFINITY));
                     ui.add_space(6.0);
-                    ui.checkbox(into_folder, "Unpack each archive into its own folder");
+                    ui.checkbox(into_folder, tr!("unpack-into-folder"));
                     let th = theme::c();
                     if !*into_folder {
-                        ui.label(egui::RichText::new("Files with the same names are replaced.").color(th.dim).small());
+                        ui.label(egui::RichText::new(tr!("unpack-replaces")).color(th.dim).small());
                     }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        if ui.button("Unpack").clicked() {
+                        if ui.button(tr!("unpack-button")).clicked() {
                             unpack_ok = true;
                         }
-                        if ui.button("Cancel").clicked() {
+                        if ui.button(tr!("cancel")).clicked() {
                             close = true;
                         }
                     });
@@ -478,158 +485,206 @@ impl App {
                 let (_, esc) = enter_esc(ctx);
                 close = esc;
                 let mut changed = false;
-                dialog("Appearance").show(ctx, |ui| {
+                dialog(ctx, &tr!("look-title")).show(ctx, |ui| {
                     ui.set_width(520.0);
-                    egui::Grid::new("appearance").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
-                        ui.label("Colour scheme");
-                        egui::ComboBox::from_id_salt("scheme").width(300.0).selected_text(self.settings.color_scheme.clone()).show_ui(ui, |ui| {
-                            for (name, _) in theme::SCHEMES {
-                                if ui.selectable_label(self.settings.color_scheme == *name, *name).clicked() {
-                                    self.settings.color_scheme = name.to_string();
-                                    changed = true;
-                                }
-                            }
-                        });
-                        ui.end_row();
-
-                        let s = &mut self.settings;
-                        ui.label("Interface font");
-                        ui.horizontal(|ui| {
-                            changed |= font_picker(ui, "ui_font", &mut s.ui_font, ui_filter, false);
-                            changed |= weight_picker(ui, "ui_weight", &s.ui_font, &mut s.ui_font_weight);
-                        });
-                        ui.end_row();
-
-                        ui.label("Monospace font");
-                        ui.horizontal(|ui| {
-                            changed |= font_picker(ui, "mono_font", &mut s.mono_font, mono_filter, true);
-                            changed |= weight_picker(ui, "mono_weight", &s.mono_font, &mut s.mono_font_weight);
-                        });
-                        ui.end_row();
-
-                        ui.label("Text size");
-                        // Apply the size when the slider is let go: resizing while dragging moves
-                        // the slider under the mouse and makes the window flicker.
-                        let r = ui.add(egui::Slider::new(&mut self.settings.font_size, 9.0..=32.0).step_by(1.0));
-                        changed |= r.drag_stopped() || (r.changed() && !r.dragged());
-                        ui.end_row();
-
-                        ui.label("Rows");
-                        changed |= ui.checkbox(&mut self.settings.striped_rows, "Alternate row brightness").changed();
-                        ui.end_row();
-
-                        ui.label("Row contrast");
-                        ui.add_enabled_ui(self.settings.striped_rows, |ui| {
-                            ui.horizontal(|ui| {
-                                let mut pct = theme::stripe_percent(&self.settings, theme::c().light);
-                                let slider = egui::Slider::new(&mut pct, crate::settings::STRIPE_MIN..=crate::settings::STRIPE_MAX)
-                                    .step_by(1.0)
-                                    .suffix(" %");
-                                if ui.add(slider).changed() {
-                                    self.settings.stripe_percent = Some(pct);
-                                    changed = true;
-                                }
-                                if self.settings.stripe_percent.is_some() && ui.small_button("Default").clicked() {
-                                    self.settings.stripe_percent = None;
-                                    changed = true;
+                    // Scrolls when the window is too short for all of it.
+                    let room = (ctx.content_rect().height() - dialog_top(ctx) - 110.0).max(160.0);
+                    egui::ScrollArea::vertical().max_height(room).auto_shrink([false, true]).show(ui, |ui| {
+                        egui::Grid::new("appearance").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
+                            ui.label(tr!("look-scheme"));
+                            egui::ComboBox::from_id_salt("scheme").width(300.0).selected_text(self.settings.color_scheme.clone()).show_ui(ui, |ui| {
+                                for (name, _) in theme::SCHEMES {
+                                    if ui.selectable_label(self.settings.color_scheme == *name, *name).clicked() {
+                                        self.settings.color_scheme = name.to_string();
+                                        changed = true;
+                                    }
                                 }
                             });
-                        });
-                        ui.end_row();
+                            ui.end_row();
 
-                        ui.label("Files");
-                        ui.vertical(|ui| {
-                            changed |= ui.checkbox(&mut self.settings.color_file_types, "Colour files by kind").changed();
-                            if self.settings.color_file_types {
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 10.0;
-                                    for (cat, label) in crate::filetypes::Category::ALL.into_iter().zip(FILE_KIND_NAMES) {
-                                        let col = theme::file_color(cat).unwrap_or(theme::c().text);
-                                        ui.label(egui::RichText::new(label).color(col)).on_hover_text(format!("\"{}\" under custom_colors in the settings file", cat.key()));
+                            // Stored like any other single colour, under custom_colors.
+                            for (key, label) in [("accent", "look-accent"), ("cursor", "look-cursor")] {
+                                ui.label(tr(label));
+                                ui.horizontal(|ui| {
+                                    let th = theme::c();
+                                    let mut col = if key == "accent" { th.accent } else { th.cursor };
+                                    if ui.color_edit_button_srgba(&mut col).changed() {
+                                        let hex = format!("#{:02x}{:02x}{:02x}", col.r(), col.g(), col.b());
+                                        self.settings.custom_colors.insert(key.into(), hex);
+                                        changed = true;
+                                    }
+                                    if self.settings.custom_colors.contains_key(key) && ui.small_button(tr!("look-default")).clicked() {
+                                        self.settings.custom_colors.remove(key);
+                                        changed = true;
                                     }
                                 });
+                                ui.end_row();
                             }
+
+                            let s = &mut self.settings;
+                            ui.label(tr!("look-ui-font"));
+                            ui.horizontal(|ui| {
+                                changed |= font_picker(ui, "ui_font", &mut s.ui_font, ui_filter, false);
+                                changed |= weight_picker(ui, "ui_weight", &s.ui_font, &mut s.ui_font_weight);
+                            });
+                            ui.end_row();
+
+                            ui.label(tr!("look-mono-font"));
+                            ui.horizontal(|ui| {
+                                changed |= font_picker(ui, "mono_font", &mut s.mono_font, mono_filter, true);
+                                changed |= weight_picker(ui, "mono_weight", &s.mono_font, &mut s.mono_font_weight);
+                            });
+                            ui.end_row();
+
+                            ui.label(tr!("look-text-size"));
+                            // Apply the size when the slider is let go: resizing while dragging moves
+                            // the slider under the mouse and makes the window flicker.
+                            let r = ui.add(egui::Slider::new(&mut self.settings.font_size, 9.0..=32.0).step_by(1.0));
+                            changed |= r.drag_stopped() || (r.changed() && !r.dragged());
+                            ui.end_row();
+
+                            ui.label(tr!("look-rows"));
+                            ui.vertical(|ui| {
+                            changed |= ui.checkbox(&mut self.settings.striped_rows, tr!("look-striped")).changed();
+                            changed |= ui.checkbox(&mut self.settings.cursor_frame, tr!("look-cursor-frame")).changed();
                         });
-                        ui.end_row();
+                            ui.end_row();
 
-                        ui.label("Bottom bar");
-                        if ui.checkbox(&mut self.settings.show_key_bar, "Show the function-key bar (F2 Rename, F3 View…)").changed() {
-                            self.dirty = true;
-                        }
-                        ui.end_row();
+                            ui.label(tr!("look-contrast"));
+                            ui.add_enabled_ui(self.settings.striped_rows, |ui| {
+                                ui.horizontal(|ui| {
+                                    let mut pct = theme::stripe_percent(&self.settings, theme::c().light);
+                                    let slider = egui::Slider::new(&mut pct, crate::settings::STRIPE_MIN..=crate::settings::STRIPE_MAX)
+                                        .step_by(1.0)
+                                        .suffix(" %");
+                                    if ui.add(slider).changed() {
+                                        self.settings.stripe_percent = Some(pct);
+                                        changed = true;
+                                    }
+                                    if self.settings.stripe_percent.is_some() && ui.small_button(tr!("look-default")).clicked() {
+                                        self.settings.stripe_percent = None;
+                                        changed = true;
+                                    }
+                                });
+                            });
+                            ui.end_row();
 
-                        ui.label("Panes");
-                        if ui.checkbox(&mut self.settings.stacked_panes, "One above the other").changed() {
-                            self.dirty = true;
-                        }
-                        ui.end_row();
+                            ui.label(tr!("look-files"));
+                            ui.vertical(|ui| {
+                                changed |= ui.checkbox(&mut self.settings.color_file_types, tr!("look-color-kinds")).changed();
+                                if self.settings.color_file_types {
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 10.0;
+                                        for (cat, label) in crate::filetypes::Category::ALL.into_iter().zip(FILE_KIND_NAMES) {
+                                            let col = theme::file_color(cat).unwrap_or(theme::c().text);
+                                            ui.label(egui::RichText::new(tr(label)).color(col)).on_hover_text(tr!("look-kind-tip", key = cat.key()));
+                                        }
+                                    });
+                                }
+                            });
+                            ui.end_row();
 
-                        ui.label("Stack");
-                        if ui.checkbox(&mut self.settings.keep_stack, "Keep what's on it after a restart").changed() {
-                            self.dirty = true;
-                        }
-                        ui.end_row();
-
-                        ui.label("Folders");
-                        if ui.checkbox(&mut self.settings.show_dotdot, "Show “..” at the top to go up a level").changed() {
-                            for p in &mut self.panes {
-                                p.show_dotdot = self.settings.show_dotdot;
-                                p.apply_view();
+                            ui.label(tr!("look-bottom-bar"));
+                            if ui.checkbox(&mut self.settings.show_key_bar, tr!("look-key-bar")).changed() {
+                                self.dirty = true;
                             }
-                            self.dirty = true;
-                        }
-                        ui.end_row();
+                            ui.end_row();
 
-                        ui.label("Sort names");
-                        let shown = self.settings.sort_language.map_or("System default", |c| c.label());
-                        let mut choice = self.settings.sort_language;
-                        egui::ComboBox::from_id_salt("sort_language").width(300.0).selected_text(shown).show_ui(ui, |ui| {
-                            ui.selectable_value(&mut choice, None, "System default");
-                            for c in crate::pane::Collation::ALL {
-                                ui.selectable_value(&mut choice, Some(c), c.label());
+                            ui.label(tr!("look-panes"));
+                            if ui.checkbox(&mut self.settings.stacked_panes, tr!("look-stacked")).changed() {
+                                self.dirty = true;
                             }
+                            ui.end_row();
+
+                            ui.label(tr!("look-stack"));
+                            if ui.checkbox(&mut self.settings.keep_stack, tr!("look-keep-stack")).changed() {
+                                self.dirty = true;
+                            }
+                            ui.end_row();
+
+                            ui.label(tr!("look-folders"));
+                            if ui.checkbox(&mut self.settings.show_dotdot, tr!("look-dotdot")).changed() {
+                                for p in &mut self.panes {
+                                    p.show_dotdot = self.settings.show_dotdot;
+                                    p.apply_view();
+                                }
+                                self.dirty = true;
+                            }
+                            ui.end_row();
+
+                            ui.label(tr!("look-language"));
+                            let lang_name = |code: &str| crate::i18n::BUILT_IN.iter().find(|(c, _, _)| *c == code).map(|(_, n, _)| n.to_string());
+                            let shown = if self.settings.language.is_empty() {
+                                tr!("look-system-default")
+                            } else {
+                                lang_name(&self.settings.language).unwrap_or_else(|| self.settings.language.clone())
+                            };
+                            let mut choice = self.settings.language.clone();
+                            egui::ComboBox::from_id_salt("language").width(300.0).selected_text(shown).show_ui(ui, |ui| {
+                                ui.selectable_value(&mut choice, String::new(), tr!("look-system-default"));
+                                for (code, name, _) in crate::i18n::BUILT_IN {
+                                    ui.selectable_value(&mut choice, code.to_string(), *name);
+                                }
+                            });
+                            if choice != self.settings.language {
+                                self.settings.language = choice;
+                                self.set_language();
+                                self.dirty = true;
+                            }
+                            ui.end_row();
+
+                            ui.label(tr!("look-sort-names"));
+                            let shown = self.settings.sort_language.map_or_else(|| tr!("look-system-default"), |c| c.label().to_string());
+                            let mut choice = self.settings.sort_language;
+                            egui::ComboBox::from_id_salt("sort_language").width(300.0).selected_text(shown).show_ui(ui, |ui| {
+                                ui.selectable_value(&mut choice, None, tr!("look-system-default"));
+                                for c in crate::pane::Collation::ALL {
+                                    ui.selectable_value(&mut choice, Some(c), c.label());
+                                }
+                            });
+                            if choice != self.settings.sort_language {
+                                self.settings.sort_language = choice;
+                                crate::pane::set_collation(choice);
+                                for p in &mut self.panes {
+                                    p.apply_view();
+                                }
+                                self.dirty = true;
+                            }
+                            ui.end_row();
                         });
-                        if choice != self.settings.sort_language {
-                            self.settings.sort_language = choice;
-                            crate::pane::set_collation(choice);
-                            for p in &mut self.panes {
-                                p.apply_view();
+                        ui.add_space(10.0);
+                        // A small preview of the colours.
+                        let th = theme::c();
+                        let kind = |c| theme::file_color(c).unwrap_or(th.text);
+                        use crate::filetypes::Category;
+                        let rows: [(&str, Color32, Option<Color32>); 6] = [
+                            ("🗀  Documents", th.folder, None),
+                            ("🗋  notes.txt", theme::on_bar(th.text), Some(th.cursor)),
+                            ("🗋  photo.jpg", th.selected, None),
+                            ("🗋  Night Train.flac", kind(Category::Music), None),
+                            ("🗋  backup.zip", kind(Category::Archive), None),
+                            ("🗋  link ↗", th.symlink, None),
+                        ];
+                        let row_h = theme::row_height(self.settings.font_size);
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 8.0 + rows.len() as f32 * row_h), Sense::hover());
+                        let p = ui.painter_at(rect);
+                        p.rect_filled(rect, 0.0, th.pane);
+                        let font = FontId::proportional(self.settings.font_size);
+                        for (i, (t, c, bg)) in rows.iter().enumerate() {
+                            let r = egui::Rect::from_min_size(rect.min + egui::vec2(4.0, 4.0 + i as f32 * row_h), egui::vec2(rect.width() - 8.0, row_h));
+                            if let Some(stripe) = th.stripe.filter(|_| i % 2 == 1) {
+                                p.rect_filled(r, 0.0, stripe);
                             }
-                            self.dirty = true;
+                            if let Some(bg) = bg {
+                                p.rect_filled(r, 0.0, *bg);
+                            }
+                            p.text(pos2(r.left() + 8.0, r.center().y), Align2::LEFT_CENTER, *t, font.clone(), *c);
                         }
-                        ui.end_row();
+                        ui.add_space(8.0);
+                        ui.label(egui::RichText::new(tr!("look-custom-colors")).color(th.dim).small());
                     });
-                    ui.add_space(10.0);
-                    // A small preview of the colours.
-                    let th = theme::c();
-                    let kind = |c| theme::file_color(c).unwrap_or(th.text);
-                    use crate::filetypes::Category;
-                    let rows: [(&str, Color32, Option<Color32>); 6] = [
-                        ("🗀  Documents", th.folder, None),
-                        ("🗋  notes.txt", th.text, Some(th.cursor)),
-                        ("🗋  photo.jpg", th.selected, None),
-                        ("🗋  Night Train.flac", kind(Category::Music), None),
-                        ("🗋  backup.zip", kind(Category::Archive), None),
-                        ("🗋  link ↗", th.symlink, None),
-                    ];
-                    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 8.0 + rows.len() as f32 * 22.0), Sense::hover());
-                    let p = ui.painter_at(rect);
-                    p.rect_filled(rect, 4.0, th.pane);
-                    let font = FontId::proportional(self.settings.font_size);
-                    for (i, (t, c, bg)) in rows.iter().enumerate() {
-                        let r = egui::Rect::from_min_size(rect.min + egui::vec2(4.0, 4.0 + i as f32 * 22.0), egui::vec2(rect.width() - 8.0, 22.0));
-                        if let Some(stripe) = th.stripe.filter(|_| i % 2 == 1) {
-                            p.rect_filled(r, 0.0, stripe);
-                        }
-                        if let Some(bg) = bg {
-                            p.rect_filled(r, 3.0, *bg);
-                        }
-                        p.text(pos2(r.left() + 8.0, r.center().y), Align2::LEFT_CENTER, *t, font.clone(), *c);
-                    }
-                    ui.add_space(8.0);
-                    ui.label(egui::RichText::new("Single colours can be changed under \"custom_colors\" in the settings file (Ctrl+,).").color(th.dim).small());
                     ui.add_space(6.0);
-                    if ui.button("Close").clicked() {
+                    if ui.button(tr!("close")).clicked() {
                         close = true;
                     }
                 });
@@ -679,7 +734,7 @@ impl App {
         if let Some((path, mode)) = permissions {
             match crate::properties::apply(&path, mode) {
                 Ok(()) => self.reload_all(),
-                Err(e) => self.set_status(format!("Couldn't change the permissions: {e}"), true),
+                Err(e) => self.set_status(tr!("props-chmod-failed", error = e.to_string()), true),
             }
         }
 
@@ -765,28 +820,25 @@ enum Choice {
 const SKIP: usize = 1;
 
 /// The buttons, three to a row like Double Commander's; the last row shows under "Other".
+/// (Text keys in lang/en.ftl.)
 const CHOICES: [(&str, Choice); 13] = [
-    ("Overwrite", Choice::Reply(|| Reply::Overwrite)),
-    ("Skip", Choice::Reply(|| Reply::Skip)),
-    ("Rename…", Choice::Rename),
-    ("Overwrite All", Choice::Reply(|| Reply::All(ConflictPolicy::Overwrite))),
-    ("Skip All", Choice::Reply(|| Reply::All(ConflictPolicy::Skip))),
-    ("Compare by content", Choice::Compare),
-    ("Overwrite All Older", Choice::Reply(|| Reply::All(ConflictPolicy::OverwriteOlder))),
-    ("Cancel", Choice::Reply(|| Reply::Cancel)),
-    ("Other", Choice::Other),
-    ("Overwrite All Smaller", Choice::Reply(|| Reply::All(ConflictPolicy::OverwriteSmaller))),
-    ("Overwrite All Larger", Choice::Reply(|| Reply::All(ConflictPolicy::OverwriteLarger))),
-    ("Rename All New", Choice::Reply(|| Reply::All(ConflictPolicy::RenameNew))),
-    ("Rename All Existing", Choice::Reply(|| Reply::All(ConflictPolicy::RenameExisting))),
+    ("conflict-overwrite", Choice::Reply(|| Reply::Overwrite)),
+    ("conflict-skip", Choice::Reply(|| Reply::Skip)),
+    ("conflict-rename", Choice::Rename),
+    ("conflict-overwrite-all", Choice::Reply(|| Reply::All(ConflictPolicy::Overwrite))),
+    ("conflict-skip-all", Choice::Reply(|| Reply::All(ConflictPolicy::Skip))),
+    ("conflict-compare", Choice::Compare),
+    ("conflict-overwrite-older", Choice::Reply(|| Reply::All(ConflictPolicy::OverwriteOlder))),
+    ("cancel", Choice::Reply(|| Reply::Cancel)),
+    ("conflict-other", Choice::Other),
+    ("conflict-overwrite-smaller", Choice::Reply(|| Reply::All(ConflictPolicy::OverwriteSmaller))),
+    ("conflict-overwrite-larger", Choice::Reply(|| Reply::All(ConflictPolicy::OverwriteLarger))),
+    ("conflict-rename-new", Choice::Reply(|| Reply::All(ConflictPolicy::RenameNew))),
+    ("conflict-rename-existing", Choice::Reply(|| Reply::All(ConflictPolicy::RenameExisting))),
 ];
 
-const MORE_HINTS: [&str; 4] = [
-    "Replace existing files only when they're smaller than the new ones; skip the rest",
-    "Replace existing files only when they're larger than the new ones; skip the rest",
-    "Give every new file a free name (“name copy.ext”), keeping the existing ones",
-    "Rename every existing file aside (“name copy.ext”), then put the new one in its place",
-];
+/// Tooltips for the last row (text keys).
+const MORE_HINTS: [&str; 4] = ["conflict-smaller-tip", "conflict-larger-tip", "conflict-rename-new-tip", "conflict-rename-existing-tip"];
 
 impl ConflictDialog {
     pub fn new(q: crate::fs_ops::Conflict) -> Self {
@@ -832,17 +884,17 @@ impl ConflictDialog {
             }
             (i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::NONE, Key::Space)).then_some(self.focus)
         });
-        let title = if self.q.existing.is_dir { "Folder already exists" } else { "File already exists" };
-        dialog(title).show(ctx, |ui| {
+        let title = if self.q.existing.is_dir { tr!("conflict-folder-exists") } else { tr!("conflict-file-exists") };
+        dialog(ctx, &title).show(ctx, |ui| {
             ui.set_width(620.0);
-            describe_side(ui, "Overwrite:", &self.q.existing);
+            describe_side(ui, &tr!("conflict-overwrite-side"), &self.q.existing);
             ui.add_space(10.0);
-            describe_side(ui, "With:", &self.q.new);
+            describe_side(ui, &tr!("conflict-with-side"), &self.q.new);
             match &self.compare {
                 Compare::NotYet => {}
                 Compare::Running(_) => {
                     ui.add_space(8.0);
-                    ui.label(egui::RichText::new("Comparing…").color(theme::c().dim));
+                    ui.label(egui::RichText::new(tr!("conflict-comparing")).color(theme::c().dim));
                 }
                 Compare::Done(msg) => {
                     ui.add_space(8.0);
@@ -854,14 +906,15 @@ impl ConflictDialog {
             egui::Grid::new("conflict_buttons").spacing(vec2(10.0, 8.0)).show(ui, |ui| {
                 for (i, (label, choice)) in CHOICES.iter().enumerate().take(self.visible()) {
                     let enabled = !matches!(choice, Choice::Compare) || self.can_compare();
-                    let label = if matches!(choice, Choice::Other) { if self.more { "Other ▴" } else { "Other ▾" } } else { label };
+                    let label = if matches!(choice, Choice::Other) { format!("{} {}", tr(label), if self.more { "▴" } else { "▾" }) } else { tr(label) };
+                    let label = if i == self.focus { egui::RichText::new(label).color(theme::on_bar(theme::c().text)) } else { egui::RichText::new(label) };
                     let mut b = egui::Button::new(label).min_size(vec2(w, 30.0));
                     if i == self.focus {
                         b = b.fill(theme::c().cursor).stroke(egui::Stroke::new(1.0_f32, theme::c().accent));
                     }
                     let mut r = ui.add_enabled(enabled, b);
                     if i >= 9 {
-                        r = r.on_hover_text(MORE_HINTS[i - 9]);
+                        r = r.on_hover_text(tr(MORE_HINTS[i - 9]));
                     }
                     if r.clicked() {
                         picked = Some(i);
@@ -872,7 +925,7 @@ impl ConflictDialog {
                 }
             });
             ui.add_space(6.0);
-            ui.label(egui::RichText::new("Arrow keys choose, Enter picks, Esc cancels the whole job").color(theme::c().dim).small());
+            ui.label(egui::RichText::new(tr!("conflict-hint")).color(theme::c().dim).small());
         });
         match CHOICES.get(picked?)?.1 {
             Choice::Reply(r) => Some(r()),
@@ -901,10 +954,10 @@ impl ConflictDialog {
         std::thread::spawn(move || {
             use crate::fs_ops::Sameness;
             let msg = match crate::fs_ops::compare_files(&a, &b) {
-                Ok(Sameness::Identical) => "Identical: the two files have the same contents.".to_string(),
-                Ok(Sameness::DifferentSize) => "Different: the files aren't the same size.".to_string(),
-                Ok(Sameness::DifferAt(at)) => format!("Different: they first differ at byte {}.", group_digits(at)),
-                Err(e) => format!("Couldn't compare them: {e}"),
+                Ok(Sameness::Identical) => tr!("compare-identical"),
+                Ok(Sameness::DifferentSize) => tr!("compare-size"),
+                Ok(Sameness::DifferAt(at)) => tr!("compare-differ-at", byte = group_digits(at)),
+                Err(e) => tr!("compare-failed", error = e.to_string()),
             };
             let _ = tx.send(msg);
         });
@@ -918,23 +971,23 @@ impl ConflictDialog {
         let bad = text.contains('/') || text.trim().is_empty();
         let mut ok = enter && !bad;
         let mut back = esc;
-        dialog("Rename the new file").show(ctx, |ui| {
+        dialog(ctx, &tr!("conflict-rename-title")).show(ctx, |ui| {
             ui.set_width(520.0);
-            ui.label(format!("“{}” already exists. Put the new one there as:", self.q.target.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()));
+            ui.label(tr!("conflict-rename-text", name = self.q.target.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()));
             ui.add_space(6.0);
             let r = ui.add(egui::TextEdit::singleline(text).id(egui::Id::unique("conflict_rename")).desired_width(f32::INFINITY));
             if !r.has_focus() {
                 r.request_focus();
             }
             if bad && !text.is_empty() {
-                ui.label(egui::RichText::new("A name can't contain “/”").color(theme::c().error).small());
+                ui.label(egui::RichText::new(tr!("name-no-slash")).color(theme::c().error).small());
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.add_enabled(!bad, egui::Button::new("OK")).clicked() {
+                if ui.add_enabled(!bad, egui::Button::new(tr!("ok"))).clicked() {
                     ok = true;
                 }
-                if ui.button("Back").clicked() {
+                if ui.button(tr!("back")).clicked() {
                     back = true;
                 }
             });
@@ -956,11 +1009,11 @@ impl ConflictDialog {
 fn describe_side(ui: &mut egui::Ui, heading: &str, f: &FileInfo) {
     ui.label(egui::RichText::new(heading).color(theme::c().dim));
     ui.add(egui::Label::new(egui::RichText::new(&f.shown).color(theme::c().text)).wrap());
-    let what = if f.is_dir { "Folder".to_string() } else { format!("{} bytes", group_digits(f.size)) };
+    let what = if f.is_dir { tr!("conflict-folder") } else { tr!("conflict-bytes", bytes = group_digits(f.size)) };
     let when = f
         .modified
         .map(|t| chrono::DateTime::<chrono::Local>::from(t).format("%Y-%m-%d %H:%M:%S").to_string())
-        .unwrap_or_else(|| "unknown date".into());
+        .unwrap_or_else(|| tr!("unknown-date"));
     ui.label(egui::RichText::new(format!("{what}, {when}")).color(theme::c().dim));
 }
 
@@ -1025,9 +1078,9 @@ fn palette_ui(ctx: &egui::Context, st: &mut PaletteState) -> (bool, Option<Palet
     let mut pick = if enter { st.shown.get(st.selected).map(|i| i.target.clone()) } else { None };
     let hint = match (&st.hint, st.kind) {
         (Some(h), _) => h.as_str(),
-        (None, PaletteKind::OpenWith) => "Type to find an app…",
-        (None, PaletteKind::Commands) => "Type to find a command…",
-        (None, PaletteKind::GoTo) => "Part of a folder name, or a path like ~/Documents (Tab completes)",
+        (None, PaletteKind::OpenWith) => &tr!("palette-apps"),
+        (None, PaletteKind::Commands) => &tr!("palette-commands"),
+        (None, PaletteKind::GoTo) => &tr!("palette-go-to"),
     };
     let resp = egui::Window::new("palette")
         .title_bar(false)
@@ -1062,7 +1115,7 @@ fn palette_ui(ctx: &egui::Context, st: &mut PaletteState) -> (bool, Option<Palet
             egui::ScrollArea::vertical().max_height(400.0).auto_shrink([false, true]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 if st.shown.is_empty() {
-                    ui.label(egui::RichText::new("No matches").color(theme::c().dim));
+                    ui.label(egui::RichText::new(tr!("palette-no-matches")).color(theme::c().dim));
                 }
                 let size = ui.style().text_styles[&egui::TextStyle::Body].size;
                 let font = FontId::proportional(size);
@@ -1071,12 +1124,12 @@ fn palette_ui(ctx: &egui::Context, st: &mut PaletteState) -> (bool, Option<Palet
                     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
                     let painter = ui.painter_at(rect);
                     if i == st.selected {
-                        painter.rect_filled(rect, 3.0, theme::c().cursor);
+                        painter.rect_filled(rect, 0.0, theme::c().cursor);
                         if moved {
                             r.scroll_to_me(None);
                         }
                     } else if r.hovered() {
-                        painter.rect_filled(rect, 3.0, theme::c().cursor_inactive);
+                        painter.rect_filled(rect, 0.0, theme::c().cursor_inactive);
                     }
                     let y = rect.center().y;
                     // The name wins; the path gets what's left, losing its start first
@@ -1085,8 +1138,9 @@ fn palette_ui(ctx: &egui::Context, st: &mut PaletteState) -> (bool, Option<Palet
                     let (title, _) = crate::ui::fit_name(ui, &item.title, "", true, room * 0.7, &font);
                     let title_w = text_width(ui, &title, &font);
                     let detail = fit_end(ui, &item.detail, room - title_w - 24.0, &small);
-                    painter.text(pos2(rect.left() + 8.0, y), Align2::LEFT_CENTER, title, font.clone(), theme::c().text);
-                    painter.text(pos2(rect.right() - 8.0, y), Align2::RIGHT_CENTER, detail, small.clone(), theme::c().dim);
+                    let on = |c| if i == st.selected { theme::on_bar(c) } else { c };
+                    painter.text(pos2(rect.left() + 8.0, y), Align2::LEFT_CENTER, title, font.clone(), on(theme::c().text));
+                    painter.text(pos2(rect.right() - 8.0, y), Align2::RIGHT_CENTER, detail, small.clone(), on(theme::c().dim));
                     if r.clicked() {
                         pick = Some(item.target.clone());
                     }
@@ -1192,12 +1246,13 @@ fn row_menu_ui(ctx: &egui::Context, at: egui::Pos2, selected: &mut usize, items:
                 let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
                 let paint = ui.painter_at(rect);
                 if i == *selected {
-                    paint.rect_filled(rect, 3.0, th.cursor);
+                    paint.rect_filled(rect, 0.0, th.cursor);
                 } else if resp.hovered() {
-                    paint.rect_filled(rect, 3.0, th.text.gamma_multiply(0.05));
+                    paint.rect_filled(rect, 0.0, th.text.gamma_multiply(0.05));
                 }
-                paint.text(pos2(rect.left() + 8.0, rect.center().y), Align2::LEFT_CENTER, &item.title, font.clone(), th.text);
-                paint.text(pos2(rect.right() - 8.0, rect.center().y), Align2::RIGHT_CENTER, &item.keys, small.clone(), th.dim);
+                let on = |c| if i == *selected { theme::on_bar(c) } else { c };
+                paint.text(pos2(rect.left() + 8.0, rect.center().y), Align2::LEFT_CENTER, &item.title, font.clone(), on(th.text));
+                paint.text(pos2(rect.right() - 8.0, rect.center().y), Align2::RIGHT_CENTER, &item.keys, small.clone(), on(th.dim));
                 if resp.clicked() {
                     chosen = Some(item.id);
                 }
@@ -1209,7 +1264,7 @@ fn row_menu_ui(ctx: &egui::Context, at: egui::Pos2, selected: &mut usize, items:
 }
 
 /// The kinds of file as named in Appearance, in `Category::ALL` order.
-const FILE_KIND_NAMES: [&str; 8] = ["Pictures", "Video", "Music", "Documents", "Archives", "Code", "Programs", "Temporary"];
+const FILE_KIND_NAMES: [&str; 8] = ["kind-pictures", "kind-video", "kind-music", "kind-documents", "kind-archives", "kind-code", "kind-programs", "kind-temporary"];
 
 /// Where the source lives (shown as a link in the About box).
 const REPOSITORY: &str = "https://github.com/rymdimperiet/duopane";
@@ -1218,7 +1273,7 @@ const REPOSITORY: &str = "https://github.com/rymdimperiet/duopane";
 fn about_ui(ctx: &egui::Context, update: Option<&crate::update::Release>) -> bool {
     let th = theme::c();
     let mut close = false;
-    egui::Window::new("About Duopane")
+    egui::Window::new(tr!("about-title"))
         .id(egui::Id::unique("modal_dialog"))
         .collapsible(false)
         .resizable(false)
@@ -1233,36 +1288,36 @@ fn about_ui(ctx: &egui::Context, update: Option<&crate::update::Release>) -> boo
                 ui.add(egui::Image::from_bytes("bytes://duopane-icon.png", include_bytes!("../packaging/duopane.png")).fit_to_exact_size(vec2(96.0, 96.0)));
                 ui.add_space(8.0);
                 ui.label(egui::RichText::new("Duopane").heading().strong().color(th.text));
-                ui.label(egui::RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION"))).color(th.text));
+                ui.label(egui::RichText::new(tr!("about-version", version = env!("CARGO_PKG_VERSION"))).color(th.text));
                 if let Some(u) = update {
-                    if ui.link(format!("Version {} is out: download it", u.version)).on_hover_text(&u.url).clicked() {
+                    if ui.link(tr!("about-newer", version = &u.version)).on_hover_text(&u.url).clicked() {
                         let _ = open::that_detached(&u.url);
                     }
                 }
-                ui.label(egui::RichText::new("A keyboard-driven dual-pane file manager").color(th.dim));
+                ui.label(egui::RichText::new(tr!("about-tagline")).color(th.dim));
                 ui.add_space(10.0);
                 for line in [
-                    format!("Commit {} · built {}", env!("DUOPANE_COMMIT"), env!("DUOPANE_BUILD_DATE")),
-                    format!("{} build for {}", env!("DUOPANE_PROFILE"), env!("DUOPANE_TARGET")),
+                    tr!("about-commit", commit = env!("DUOPANE_COMMIT"), date = env!("DUOPANE_BUILD_DATE")),
+                    tr!("about-build", profile = env!("DUOPANE_PROFILE"), target = env!("DUOPANE_TARGET")),
                     env!("DUOPANE_RUSTC").to_string(),
                 ] {
                     ui.label(egui::RichText::new(line).small().color(th.dim));
                 }
                 ui.add_space(10.0);
-                if ui.link("Source code on GitHub").on_hover_text(REPOSITORY).clicked() {
+                if ui.link(tr!("about-source")).on_hover_text(REPOSITORY).clicked() {
                     let _ = open::that_detached(REPOSITORY);
                 }
                 ui.add_space(10.0);
-                ui.label(egui::RichText::new("Coded with Opus 5.5 Medium").color(th.text));
+                ui.label(egui::RichText::new(tr!("about-coded-with")).color(th.text));
                 ui.label(
-                    egui::RichText::new("Standing on the blue shoulders of John Socha's Norton Commander (1986).")
+                    egui::RichText::new(tr!("about-shoulders"))
                         .italics()
                         .color(th.dim),
                 );
                 ui.add_space(6.0);
-                ui.label(egui::RichText::new("MIT licence").small().color(th.dim));
+                ui.label(egui::RichText::new(tr!("about-licence")).small().color(th.dim));
                 ui.add_space(12.0);
-                if ui.button("Close").clicked() {
+                if ui.button(tr!("close")).clicked() {
                     close = true;
                 }
                 ui.add_space(8.0);
@@ -1294,10 +1349,10 @@ fn weight_picker(ui: &mut egui::Ui, id: &str, family: &str, weight: &mut u16) ->
 
 fn font_picker(ui: &mut egui::Ui, id: &str, value: &mut String, filter: &mut String, mono: bool) -> bool {
     let mut changed = false;
-    let shown = if value.is_empty() { "Built-in".to_string() } else { value.clone() };
+    let shown = if value.is_empty() { tr!("font-built-in") } else { value.clone() };
     egui::ComboBox::from_id_salt(id).width(300.0).height(360.0).selected_text(shown).show_ui(ui, |ui| {
-        ui.add(egui::TextEdit::singleline(filter).hint_text("Filter…").desired_width(f32::INFINITY));
-        if ui.selectable_label(value.is_empty(), "Built-in").clicked() {
+        ui.add(egui::TextEdit::singleline(filter).hint_text(tr!("font-filter")).desired_width(f32::INFINITY));
+        if ui.selectable_label(value.is_empty(), tr!("font-built-in")).clicked() {
             value.clear();
             changed = true;
         }
