@@ -1357,10 +1357,15 @@ mod tests {
         std::fs::create_dir_all(&bin).unwrap();
         let fake = bin.join("sshfs");
         std::fs::copy(&tail, &fake).unwrap();
+        // Where tail is one name of a combined program (uutils' coreutils, as on
+        // Ubuntu 26.04), the copy goes by its file name, which is sshfs now: the
+        // tool to be then comes first in the arguments.
+        let combined = tail.canonicalize().ok().and_then(|p| p.file_name().map(|n| n != "tail")).unwrap_or(false);
+        let args: Vec<&str> = if combined { vec!["tail", "-f"] } else { vec!["-f"] };
         let point = base.join("point");
         std::fs::write(&point, "").unwrap();
         let run = || {
-            let mut c = std::process::Command::new(&fake).args(["-f"]).arg(&point).stdout(std::process::Stdio::null()).spawn().unwrap();
+            let mut c = std::process::Command::new(&fake).args(&args).arg(&point).stdout(std::process::Stdio::null()).spawn().unwrap();
             // Wait until it really is running as the fake (a busy machine can take a
             // while). The kernel names the new program in `exe` a moment before its
             // arguments show in `cmdline`, so wait for both.
@@ -1383,7 +1388,10 @@ mod tests {
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o777)).unwrap();
         assert_eq!(run(), None, "a folder anyone can write to");
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(run(), Some(vec![fake.to_string_lossy().into_owned(), "-f".into(), point.to_string_lossy().into_owned()]));
+        let mut want = vec![fake.to_string_lossy().into_owned()];
+        want.extend(args.iter().map(|a| a.to_string()));
+        want.push(point.to_string_lossy().into_owned());
+        assert_eq!(run(), Some(want));
         std::fs::remove_dir_all(&base).unwrap();
     }
 
