@@ -65,19 +65,24 @@ Copy dialog instead of acting directly. On X11, dragging out needs
 `DUOPANE_NO_NATIVE_DRAG=1` turns native dragging off.
 
 **Find files** (Ctrl+F) matches every word anywhere in the path: `holiday jpg`.
+Text in quotes is looked for inside files: `*.md "budget" -"draft"`, or `/regex/`;
+each result shows the line, and Enter opens it there. That includes PDFs (with
+`pdftotext` from poppler) and Word, Excel, PowerPoint and LibreOffice files.
 Tab widens the scope from this folder to home to everywhere (with
 [plocate](https://plocate.sesse.net/)). Filters: `*.pdf`, `>10mb`, `<1kb`, `@today`,
 `@week`, `@month`, `@2025`, `@2025-11`, `@folders`, `@files`. Ctrl+Enter shows the
 results in the pane.
 
 **Drives and places** (Alt+F1/F2) lists home, bookmarks, mounted and unmounted
-drives, FUSE and rclone mounts, and SFTP servers (via `sshfs`, from
-`~/.ssh/config` or typed in). Passwords are never saved.
+drives, FUSE and rclone mounts, SFTP servers (via `sshfs`, from
+`~/.ssh/config` or typed in) and Windows shares (`//server/share`, via kio-fuse
+on KDE or `gio` with gvfs-smb elsewhere). Passwords are never saved.
 
 **Viewer** (F3) shows text with syntax colours, pictures, PDFs (poppler), Markdown,
 web pages (as a readable page, without scripts or styling), music, video (ffmpeg),
 archive listings and hex. On a folder it shows a tree. N/P
-go to the next and previous file.
+go to the next and previous file. Pictures get a strip of the folder's other
+pictures along the top (T hides it).
 
 **Quick view** (Ctrl+Q) puts the details of the file under the cursor in the
 other pane: size, permissions, EXIF, tags, PDF info, archive contents, folder
@@ -113,7 +118,9 @@ Everything else is in the file:
 ]
 ```
 
-- Command ids for `key_bindings` are in `src/commands.rs`.
+- Keys are easiest to change in the command palette (Ctrl+Shift+P): F2 on a
+  command, then the new key. Only changed keys are written to `key_bindings`;
+  command ids are in `src/commands.rs`.
 - Custom commands get `{path}`, `{dir}`, `{other}` and `{selected}`, quoted.
 - Lister plugins print text or a PNG/JPEG (`"output": "image"`).
 - Colour keys are listed in `src/theme.rs`.
@@ -131,8 +138,7 @@ English and Swedish are built in. To change some wording, put those lines in
 ## Status
 
 Young but in daily use, developed on KDE Plasma (Wayland). Linux only for now.
-X11 is less tested. Not there yet: searching inside files, writing into archives,
-side-by-side file diff.
+X11 is less tested. Not there yet: writing into archives, side-by-side file diff.
 
 `src/main.rs` has a map of the code. `scripts/demo.sh` starts Duopane in a
 made-up home folder for screenshots.

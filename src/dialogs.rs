@@ -42,11 +42,32 @@ pub struct PaletteState {
     shown: Vec<PaletteItem>,
     /// Hint in the empty search box, when the kind's own isn't enough.
     pub hint: Option<String>,
+    /// Commands: F2 on one waits for the new key (see `palette_ui`).
+    capture: Option<CmdRef>,
+    /// A key change to make, taken by the app.
+    pub rebind: Option<(CmdRef, Rebind)>,
+}
+
+/// A new key for a command, from the palette.
+pub enum Rebind {
+    Set(crate::commands::Shortcut),
+    /// No key at all.
+    Clear,
+    Default,
 }
 
 impl PaletteState {
     pub fn new(kind: PaletteKind, base: Vec<PaletteItem>) -> Self {
-        PaletteState { kind, query: String::new(), computed_for: None, selected: 0, first: true, base, shown: Vec::new(), hint: None }
+        PaletteState { kind, query: String::new(), computed_for: None, selected: 0, first: true, base, shown: Vec::new(), hint: None, capture: None, rebind: None }
+    }
+
+    /// Shows commands' keys afresh after one was changed.
+    pub fn update_keys(&mut self, keys: impl Fn(CmdRef) -> String) {
+        for item in self.base.iter_mut().chain(self.shown.iter_mut()) {
+            if let PaletteTarget::Cmd(c) = item.target {
+                item.detail = keys(c);
+            }
+        }
     }
 
     /// Re-ranks the list when the query changed.
@@ -263,6 +284,18 @@ impl App {
                 close = done;
                 if let Some(id) = chosen {
                     self.actions.push(Action::RunId(id));
+                }
+            }
+            Modal::Welcome => {
+                let (enter, esc) = enter_esc(ctx);
+                close = enter || esc;
+                match welcome_ui(ctx) {
+                    Some(true) => {
+                        self.actions.push(Action::RunId("appearance"));
+                        close = true;
+                    }
+                    Some(false) => close = true,
+                    None => {}
                 }
             }
             Modal::About => {
@@ -661,6 +694,10 @@ impl App {
                         close = true;
                         match o {
                             SearchOutcome::Jump(p) => self.jump_to(&p),
+                            SearchOutcome::View(p, line, text) => {
+                                self.jump_to(&p);
+                                self.view_found(&p, line, text);
+                            }
                             SearchOutcome::Feed(set) => {
                                 let r = self.panes[self.active].show_results(set);
                                 self.after_move(self.active, r);
@@ -674,6 +711,10 @@ impl App {
                 let (c, p) = palette_ui(ctx, st);
                 close = c;
                 pick = p;
+                if let Some((cmd, r)) = st.rebind.take() {
+                    self.rebind(cmd, r);
+                    st.update_keys(|c| self.keys_for(c));
+                }
             }
             Modal::Conflict(d) => {
                 if let Some(reply) = d.ui(ctx) {
@@ -991,6 +1032,47 @@ pub fn group_digits(n: u64) -> String {
 
 /// Draws the searchable list. Returns (close, picked item).
 fn palette_ui(ctx: &egui::Context, st: &mut PaletteState) -> (bool, Option<PaletteTarget>) {
+    // Waiting for a command's new key: the next key pressed is it, and nothing
+    // else (the search box included) sees it.
+    if let Some(cmd) = st.capture {
+        let events = ctx.input_mut(|i| {
+            // Ctrl, Alt and the like come as keys of their own first: wait for the key they go with.
+            let taken: Vec<egui::Event> = i
+                .events
+                .iter()
+                .filter(|e| match e {
+                    egui::Event::Key { key, pressed: true, .. } => !crate::commands::Shortcut::is_modifier(*key),
+                    egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_) => true,
+                    _ => false,
+                })
+                .cloned()
+                .collect();
+            i.events.retain(|e| !matches!(e, egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_)));
+            taken
+        });
+        use crate::commands::Shortcut;
+        let ctrl = |key| Shortcut { key, ctrl: true, shift: false, alt: false };
+        if let Some(e) = events.into_iter().next() {
+            let done = match e {
+                egui::Event::Key { key: Key::Escape, modifiers, .. } if modifiers.is_none() => None,
+                egui::Event::Key { key: Key::Delete, modifiers, .. } if modifiers.is_none() => Some(Rebind::Clear),
+                egui::Event::Key { key: Key::Backspace, modifiers, .. } if modifiers.is_none() => Some(Rebind::Default),
+                egui::Event::Key { key, modifiers, .. } => Some(Rebind::Set(Shortcut::from_event(key, modifiers))),
+                // egui reports these three as clipboard events rather than keys.
+                egui::Event::Copy => Some(Rebind::Set(ctrl(Key::C))),
+                egui::Event::Cut => Some(Rebind::Set(ctrl(Key::X))),
+                _ => Some(Rebind::Set(ctrl(Key::V))),
+            };
+            st.capture = None;
+            st.rebind = done.map(|r| (cmd, r));
+        }
+    }
+    let f2 = st.kind == PaletteKind::Commands && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F2));
+    if f2 {
+        if let Some(PaletteTarget::Cmd(c)) = st.shown.get(st.selected).map(|i| i.target.clone()) {
+            st.capture = Some(c);
+        }
+    }
     let (down, up, pgdn, pgup, enter, esc, tab) = ctx.input_mut(|i| {
         (
             i.consume_key(Modifiers::NONE, Key::ArrowDown),
@@ -1096,15 +1178,26 @@ fn palette_ui(ctx: &egui::Context, st: &mut PaletteState) -> (bool, Option<Palet
                     let room = rect.width() - 16.0;
                     let (title, _) = crate::ui::fit_name(ui, &item.title, "", true, room * 0.7, &font);
                     let title_w = text_width(ui, &title, &font);
-                    let detail = fit_end(ui, &item.detail, room - title_w - 24.0, &small);
+                    let capturing = matches!(item.target, PaletteTarget::Cmd(c) if st.capture == Some(c));
+                    let detail = if capturing { tr!("palette-press-key") } else { item.detail.clone() };
+                    let detail = fit_end(ui, &detail, room - title_w - 24.0, &small);
                     let on = |c| if i == st.selected { theme::on_bar(c) } else { c };
                     painter.text(pos2(rect.left() + 8.0, y), Align2::LEFT_CENTER, title, font.clone(), on(theme::c().text));
                     painter.text(pos2(rect.right() - 8.0, y), Align2::RIGHT_CENTER, detail, small.clone(), on(theme::c().dim));
+                    crate::a11y::row(&r, || format!("{}, {}", item.title, item.detail), None);
+                    if i == st.selected {
+                        crate::a11y::cursor(ui.ctx(), r.id, true);
+                    }
                     if r.clicked() {
                         pick = Some(item.target.clone());
                     }
                 }
             });
+            if st.kind == PaletteKind::Commands {
+                ui.add_space(6.0);
+                let hint = if st.capture.is_some() { tr!("palette-capture-hint") } else { tr!("palette-f2-hint") };
+                ui.label(egui::RichText::new(hint).small().color(theme::c().dim));
+            }
         });
     // Clicking outside closes the palette.
     if let Some(r) = resp {
@@ -1212,6 +1305,10 @@ fn row_menu_ui(ctx: &egui::Context, at: egui::Pos2, selected: &mut usize, items:
                 let on = |c| if i == *selected { theme::on_bar(c) } else { c };
                 paint.text(pos2(rect.left() + 8.0, rect.center().y), Align2::LEFT_CENTER, &item.title, font.clone(), on(th.text));
                 paint.text(pos2(rect.right() - 8.0, rect.center().y), Align2::RIGHT_CENTER, &item.keys, small.clone(), on(th.dim));
+                crate::a11y::row(&resp, || if item.keys.is_empty() { item.title.clone() } else { format!("{}, {}", item.title, item.keys) }, None);
+                if i == *selected {
+                    crate::a11y::cursor(ui.ctx(), resp.id, true);
+                }
                 if resp.clicked() {
                     chosen = Some(item.id);
                 }
@@ -1337,6 +1434,51 @@ const FILE_KIND_NAMES: [&str; 8] = ["kind-pictures", "kind-video", "kind-music",
 const REPOSITORY: &str = "https://github.com/rymdimperiet/duopane";
 
 /// The About box: icon, version, build details, credits. Returns true when closed.
+/// The keys worth knowing first, and what they do.
+const WELCOME_KEYS: [(&str, &str); 9] = [
+    ("Tab", "welcome-panes"),
+    ("Enter, Backspace", "welcome-open"),
+    ("Insert", "welcome-select"),
+    ("F5, F6", "welcome-copy"),
+    ("Ctrl+P", "welcome-go-to"),
+    ("Ctrl+F", "welcome-find"),
+    ("Ctrl+G", "welcome-stack"),
+    ("Ctrl+Shift+P", "welcome-palette"),
+    ("F1", "welcome-help"),
+];
+
+/// The first start. Returns Some once a button is pressed: true for Appearance.
+fn welcome_ui(ctx: &egui::Context) -> Option<bool> {
+    let th = theme::c();
+    let mut pressed = None;
+    dialog(ctx, &tr!("welcome-title")).show(ctx, |ui| {
+        ui.set_width(480.0);
+        ui.label(egui::RichText::new(tr!("welcome-intro")).color(th.text));
+        ui.add_space(10.0);
+        egui::Grid::new("welcome_keys").num_columns(2).spacing([20.0, 6.0]).show(ui, |ui| {
+            for (key, what) in WELCOME_KEYS {
+                ui.label(egui::RichText::new(key).color(th.accent));
+                ui.label(tr(what));
+                ui.end_row();
+            }
+        });
+        ui.add_space(10.0);
+        ui.label(egui::RichText::new(tr!("welcome-more")).color(th.dim));
+        ui.add_space(4.0);
+        ui.label(egui::RichText::new(tr!("welcome-again")).color(th.dim));
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            if ui.button(tr!("welcome-start")).clicked() {
+                pressed = Some(false);
+            }
+            if ui.button(tr!("welcome-appearance")).clicked() {
+                pressed = Some(true);
+            }
+        });
+    });
+    pressed
+}
+
 fn about_ui(ctx: &egui::Context, update: Option<&crate::update::Release>) -> bool {
     let th = theme::c();
     let mut close = false;
@@ -1442,6 +1584,51 @@ fn font_picker(ui: &mut egui::Ui, id: &str, value: &mut String, filter: &mut Str
 mod tests {
     use super::*;
     use crate::fs_ops::Conflict;
+
+    /// F2 in the command palette waits for a key; Ctrl+C comes as a clipboard
+    /// event and still counts, Del and Backspace clear and reset, Esc leaves it.
+    #[test]
+    fn palette_takes_a_new_key() {
+        use crate::app::CmdRef;
+        use crate::commands::Shortcut;
+        let ctx = egui::Context::default();
+        let item = |i: usize, t: &str| PaletteItem { title: t.into(), detail: String::new(), target: PaletteTarget::Cmd(CmdRef::Builtin(i)), boost: 0 };
+        let mut st = PaletteState::new(PaletteKind::Commands, vec![item(0, "Copy"), item(1, "Move")]);
+        let key = |key, modifiers| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+        let frame = |st: &mut PaletteState, events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 700.0))), events, ..Default::default() };
+            let mut out = (false, None);
+            ctx.run_ui(input, |ui| out = palette_ui(ui.ctx(), st)).drop_without_applying_deltas();
+            out
+        };
+        frame(&mut st, vec![]);
+        frame(&mut st, vec![key(Key::ArrowDown, Modifiers::NONE)]);
+        frame(&mut st, vec![key(Key::F2, Modifiers::NONE)]);
+        assert_eq!(st.capture, Some(CmdRef::Builtin(1)));
+        // Ctrl and Shift come as keys of their own first, as from a real keyboard.
+        frame(&mut st, vec![key(Key::ControlLeft, Modifiers::NONE)]);
+        frame(&mut st, vec![key(Key::ShiftLeft, Modifiers::CTRL), key(Key::AltLeft, Modifiers::CTRL | Modifiers::SHIFT)]);
+        assert_eq!(st.capture, Some(CmdRef::Builtin(1)), "still waiting for the key itself");
+        let (close, pick) = frame(&mut st, vec![key(Key::K, Modifiers::CTRL | Modifiers::SHIFT | Modifiers::ALT), egui::Event::Text("K".into())]);
+        assert!(!close && pick.is_none(), "the palette stays open");
+        assert!(st.query.is_empty(), "the key didn't land in the search box");
+        match st.rebind.take() {
+            Some((CmdRef::Builtin(1), Rebind::Set(s))) => assert_eq!(s, Shortcut::parse("Ctrl+Alt+Shift+K").unwrap()),
+            _ => panic!("no new key"),
+        }
+        let mut press = |e: egui::Event| {
+            frame(&mut st, vec![key(Key::F2, Modifiers::NONE)]);
+            frame(&mut st, vec![e]);
+            st.rebind.take().map(|(_, r)| r)
+        };
+        assert!(matches!(press(egui::Event::Copy), Some(Rebind::Set(s)) if s.label() == "Ctrl+C"));
+        assert!(matches!(press(key(Key::Delete, Modifiers::NONE)), Some(Rebind::Clear)));
+        assert!(matches!(press(key(Key::Backspace, Modifiers::NONE)), Some(Rebind::Default)));
+        assert!(press(key(Key::Escape, Modifiers::NONE)).is_none());
+        assert!(st.capture.is_none());
+        // Esc out of key capture leaves the palette open; the next one closes it.
+        assert!(frame(&mut st, vec![key(Key::Escape, Modifiers::NONE)]).0);
+    }
 
     /// Opens the conflict dialog, presses `keys` one frame each, and returns the
     /// answer it gave (if any).

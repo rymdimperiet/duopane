@@ -316,9 +316,14 @@ impl App {
             }
             PlacesOutcome::Sftp(pane, target) => self.connect_sftp(pane, target, None),
             PlacesOutcome::AskSftp(pane) => {
-                let last = self.state.sftp.first().cloned().unwrap_or_default();
+                let last = self.state.sftp.iter().find(|t| !crate::smb::is_share(t)).cloned().unwrap_or_default();
                 let n = last.chars().count();
                 self.ask(tr!("sftp-title"), &tr!("sftp-hint"), last, InputPurpose::Sftp { pane }, Some(n));
+            }
+            PlacesOutcome::AskSmb(pane) => {
+                let last = self.state.sftp.iter().find(|t| crate::smb::is_share(t)).cloned().unwrap_or_else(|| "//".into());
+                let n = last.chars().count();
+                self.ask(tr!("smb-title"), &tr!("smb-hint"), last, InputPurpose::Sftp { pane }, Some(n));
             }
             PlacesOutcome::ForgetMount(point) => {
                 self.state.remounts.retain(|r| r.point != point);
@@ -348,17 +353,20 @@ impl App {
         }
     }
 
-    /// Mounts an SFTP server with sshfs; asks for a password if its keys aren't enough.
+    /// Mounts an SFTP server with sshfs (asking for a password if its keys
+    /// aren't enough), or a Windows share (see `smb.rs`).
     pub(crate) fn connect_sftp(&mut self, pane: usize, target: String, password: Option<String>) {
         if self.mount_job.is_some() {
             return self.set_status(tr!("drive-busy"), true);
         }
-        let name = match crate::places::Target::parse(&target) {
-            Ok(t) => t.label,
+        let smb = crate::smb::is_share(&target);
+        let name = if smb { crate::smb::Share::parse(&target).map(|s| s.label()) } else { crate::places::Target::parse(&target).map(|t| t.label) };
+        let name = match name {
+            Ok(n) => n,
             Err(e) => return self.set_status(e, true),
         };
         self.set_status(tr!("connecting", name = &name), false);
-        let rx = crate::places::sftp_mount(&target, password);
+        let rx = if smb { crate::smb::mount(&target, password) } else { crate::places::sftp_mount(&target, password) };
         self.mount_job = Some(MountJob { pane, name, sftp: Some(target), rx });
     }
 
@@ -388,7 +396,8 @@ impl App {
             Err(MountError::NeedsPassword) => {
                 let Some(target) = job.sftp else { return };
                 self.status = None;
-                self.ask(tr!("sftp-password", name = &job.name), &tr!("sftp-password-hint"), String::new(), InputPurpose::SftpPassword { pane: job.pane, target }, None);
+                let hint = if crate::smb::is_share(&target) { tr!("smb-password-hint") } else { tr!("sftp-password-hint") };
+                self.ask(tr!("sftp-password", name = &job.name), &hint, String::new(), InputPurpose::SftpPassword { pane: job.pane, target }, None);
             }
             Err(MountError::Failed(e)) => self.set_status(tr!("couldnt-open", name = &job.name, error = e.to_string()), true),
         }
@@ -411,6 +420,13 @@ impl App {
         false
     }
 
+    /// From Find files: the viewer at the line where the text was found.
+    pub(crate) fn view_found(&mut self, path: &Path, line: usize, text: String) {
+        let mut l = crate::lister::Lister::open(path, crate::lister_load::Mode::Text, self.settings.lister_wrap, self.settings.lister_plugins.clone());
+        l.show_found(line, text);
+        self.lister = Some(l);
+    }
+
     /// F3: opens the lister on the file under the cursor.
     pub fn view_file(&mut self) {
         let Some(e) = self.cursor_item() else { return };
@@ -420,7 +436,40 @@ impl App {
         }
         crate::lister_load::set_tree_hidden(self.settings.show_hidden);
         let Some(path) = self.materialize(&e.path) else { return };
-        self.lister = Some(crate::lister::Lister::open(&path, crate::lister_load::Mode::Auto, self.settings.lister_wrap, self.settings.lister_plugins.clone()));
+        self.open_lister(&path, crate::lister_load::Mode::Auto, None);
+    }
+
+    /// The viewer on `path`. Pictures in a pane get the strip of the other
+    /// pictures there; `old` is the strip shown so far, whose thumbnails are
+    /// kept when it's the same folder.
+    fn open_lister(&mut self, path: &Path, mode: crate::lister_load::Mode, old: Option<crate::thumbs::Strip>) {
+        let mut l = crate::lister::Lister::open(path, mode, self.settings.lister_wrap, self.settings.lister_plugins.clone());
+        l.show_strip = self.settings.lister_strip;
+        let pane = &self.panes[self.active];
+        if !self.on_stack() && pane.archive.is_none() && crate::thumbs::is_picture(path) {
+            let pictures: Vec<PathBuf> = pane.entries.iter().filter(|e| !e.is_dir && crate::thumbs::is_picture(&e.path)).map(|e| e.path.clone()).collect();
+            if let Some(current) = pictures.iter().position(|p| p == path) {
+                l.strip = Some(match old {
+                    Some(mut s) if s.folder == pane.path => {
+                        s.update(pictures, current);
+                        s
+                    }
+                    _ => crate::thumbs::Strip::new(pane.path.clone(), pictures, current),
+                });
+            }
+        }
+        self.lister = Some(l);
+    }
+
+    /// A picture clicked in the viewer's strip.
+    pub(crate) fn lister_show_picture(&mut self, i: usize) {
+        let Some(strip) = self.lister.as_mut().and_then(|l| l.strip.take()) else { return };
+        let Some(path) = strip.pictures.get(i).cloned() else { return };
+        let pane = &mut self.panes[self.active];
+        if let Some(at) = pane.entries.iter().position(|e| e.path == path) {
+            pane.set_cursor(at);
+        }
+        self.open_lister(&path, crate::lister_load::Mode::Auto, Some(strip));
     }
 
     /// Lister N / P: view the next or previous file in the folder.
@@ -460,7 +509,8 @@ impl App {
         pane.set_cursor(i as usize);
         let virt = pane.entries[i as usize].path.clone();
         let Some(path) = self.materialize(&virt) else { return };
-        self.lister = Some(crate::lister::Lister::open(&path, mode, self.settings.lister_wrap, self.settings.lister_plugins.clone()));
+        let old = self.lister.as_mut().and_then(|l| l.strip.take());
+        self.open_lister(&path, mode, old);
     }
 
     /// Alt+F5: pack the selection into an archive, Double Commander style.
@@ -864,6 +914,61 @@ impl App {
         self.ask(title, &tr!("hint-folder-or-name"), dest, InputPurpose::Transfer { mv, sources, from_stack }, None);
     }
 
+    /// Ctrl+Shift+S: asks where to put symbolic links to the files picked,
+    /// the other pane's folder filled in.
+    pub fn ask_link(&mut self) {
+        let sources = self.picked();
+        if sources.is_empty() {
+            return self.set_status(tr!("nothing-to-link"), true);
+        }
+        if self.in_archive() || self.panes[self.dest_pane()].archive.is_some() {
+            return self.set_status(tr!("no-links-in-archive"), true);
+        }
+        let dest = tilde(&self.panes[self.dest_pane()].path);
+        self.ask(tr!("link-to", what = describe(&sources)), &tr!("hint-folder-or-name"), dest, InputPurpose::Link(sources), None);
+    }
+
+    /// Makes the links asked for in `ask_link`: into a folder under their own
+    /// names, or one link under the name typed. Nothing already there is replaced.
+    pub(crate) fn make_links(&mut self, sources: &[PathBuf], text: &str) {
+        let dest = self.resolve_input_path(text);
+        let items: Vec<(&PathBuf, PathBuf)> = if dest.is_dir() {
+            sources.iter().filter_map(|s| s.file_name().map(|n| (s, dest.join(n)))).collect()
+        } else if sources.len() == 1 && dest.parent().is_some_and(Path::is_dir) {
+            vec![(&sources[0], dest.clone())]
+        } else {
+            return self.set_status(tr!("no-such-folder", path = &text), true);
+        };
+        let mut made = Vec::new();
+        let mut failed = Vec::new();
+        for (target, link) in items {
+            let name = link.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            match fs_ops::make_link(target, &link) {
+                Ok(()) => made.push(link),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => failed.push(tr!("already-exists", name = &name)),
+                Err(e) => failed.push(tr!("couldnt-link", name = &name, error = e.to_string())),
+            }
+        }
+        for p in &mut self.panes {
+            p.reload();
+        }
+        // The cursor goes to the first new link, in a pane showing its folder.
+        if let Some(first) = made.first() {
+            let folder = first.parent().map(Path::to_path_buf);
+            let name = first.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            for p in &mut self.panes {
+                if Some(p.real_dir()) == folder {
+                    p.set_cursor_to_name(&name);
+                }
+            }
+        }
+        if failed.is_empty() {
+            self.set_status(tr!("links-made", count = made.len()), false);
+        } else {
+            self.set_status(failed.join(", "), true);
+        }
+    }
+
     /// Files dragged with the mouse and dropped on a pane or a folder in one.
     /// Opens the Copy (or, with Shift, Move) dialog with the destination filled in,
     /// so a stray drop never moves anything by itself.
@@ -1030,26 +1135,6 @@ impl App {
         }
     }
 
-    pub fn calculate_size(&mut self) {
-        let targets = self.picked();
-        if targets.is_empty() {
-            return;
-        }
-        if self.in_archive() {
-            let pane = &self.panes[self.active];
-            let bytes: u64 = targets.iter().map(|p| pane.archive_size(p)).sum();
-            return self.set_status(tr!("size-unpacked", count = targets.len(), size = crate::pane::human_size(bytes)), false);
-        }
-        let (tx, rx) = mpsc::channel();
-        let n = targets.len();
-        std::thread::spawn(move || {
-            let total = targets.iter().map(|p| fs_ops::tree_size(p)).sum();
-            let _ = tx.send((n, total));
-        });
-        self.size_rx = Some(rx);
-        self.set_status(tr!("calculating-size"), false);
-    }
-
     pub fn cancel_job(&mut self) {
         self.queue.clear();
         if let Some(j) = &self.job {
@@ -1133,6 +1218,71 @@ impl App {
             base.push(PaletteItem { title: c.title.clone(), detail: self.keys_for(r), target: PaletteTarget::Cmd(r), boost: 0 });
         }
         self.modal = Some(Modal::Palette(PaletteState::new(PaletteKind::Commands, base)));
+    }
+
+    /// A new key for a command, from the palette (F2). Only keys that differ from
+    /// the defaults go into the settings file, so later versions' new defaults
+    /// still arrive. A key another command had is taken from it.
+    pub(crate) fn rebind(&mut self, cmd: CmdRef, r: crate::dialogs::Rebind) {
+        use crate::dialogs::Rebind;
+        let mut note = None;
+        let keys = match r {
+            Rebind::Default => None,
+            Rebind::Clear => Some(Vec::new()),
+            Rebind::Set(s) => {
+                if let Some(&other) = self.bindings.get(&s).filter(|&&o| o != cmd) {
+                    let label = s.label();
+                    let rest: Vec<String> = self.current_keys(other).into_iter().filter(|k| crate::commands::Shortcut::parse(k) != Some(s)).collect();
+                    self.set_keys(other, Some(rest));
+                    note = Some(tr!("key-taken-from", key = &label, command = self.command_title(other)));
+                }
+                Some(vec![s.label()])
+            }
+        };
+        self.set_keys(cmd, keys);
+        self.rebuild_bindings();
+        self.dirty = true;
+        let shown = self.keys_for(cmd);
+        let msg = tr!("keys-now", command = self.command_title(cmd), keys = if shown.is_empty() { tr!("keys-none") } else { shown });
+        self.set_status(note.map_or(msg.clone(), |n| format!("{msg}. {n}")), false);
+    }
+
+    fn command_title(&self, c: CmdRef) -> String {
+        match c {
+            CmdRef::Builtin(i) => self.commands[i].title.clone(),
+            CmdRef::Custom(i) => self.settings.custom_commands.get(i).map(|c| c.title.clone()).unwrap_or_default(),
+        }
+    }
+
+    /// A command's keys as written (its own, or the defaults).
+    fn current_keys(&self, c: CmdRef) -> Vec<String> {
+        match c {
+            CmdRef::Builtin(i) => {
+                let cmd = &self.commands[i];
+                self.settings.key_bindings.get(cmd.id).cloned().unwrap_or_else(|| cmd.keys.iter().map(|k| k.to_string()).collect())
+            }
+            CmdRef::Custom(i) => self.settings.custom_commands.get(i).map(|c| c.keys.clone()).unwrap_or_default(),
+        }
+    }
+
+    /// Sets a command's keys; None means the defaults. Keys the same as the
+    /// defaults aren't written down.
+    fn set_keys(&mut self, c: CmdRef, keys: Option<Vec<String>>) {
+        match c {
+            CmdRef::Builtin(i) => {
+                let cmd = &self.commands[i];
+                let default: Vec<String> = cmd.keys.iter().map(|k| k.to_string()).collect();
+                match keys.filter(|k| *k != default) {
+                    Some(k) => self.settings.key_bindings.insert(cmd.id.to_string(), k),
+                    None => self.settings.key_bindings.remove(cmd.id),
+                };
+            }
+            CmdRef::Custom(i) => {
+                if let Some(cc) = self.settings.custom_commands.get_mut(i) {
+                    cc.keys = keys.unwrap_or_default();
+                }
+            }
+        }
     }
 
     /// "Go to": bookmarks and often-visited folders rank first.
@@ -1269,6 +1419,7 @@ impl App {
             }
             InputPurpose::Mask { select } => self.apply_mask(select, &text),
             InputPurpose::CopyInPlace(from) => self.copy_in_place(from, &text),
+            InputPurpose::Link(sources) => self.make_links(&sources, &text),
         }
     }
 

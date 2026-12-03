@@ -82,6 +82,8 @@ pub struct Settings {
     pub mono_font_weight: u16,
     /// Lister: wrap long lines.
     pub lister_wrap: bool,
+    /// Lister: the other pictures in the folder along the top (T).
+    pub lister_strip: bool,
     /// Alternate the brightness of rows in the file lists.
     pub striped_rows: bool,
     /// Colour files by kind (pictures, music, archives…).
@@ -144,6 +146,7 @@ impl Default for Settings {
             ui_font_weight: 400,
             mono_font_weight: 400,
             lister_wrap: false,
+            lister_strip: true,
             striped_rows: true,
             color_file_types: true,
             file_type_colors: Vec::new(),

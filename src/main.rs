@@ -12,11 +12,14 @@
 //! - `settings.rs` – the settings file (bookmarks, key bindings, custom commands)
 //! - `state.rs`    – what's remembered: open folders, stack, visited folders
 //! - `lister.rs`   – the F3 viewer (text, pictures, PDF, music, video); loading in
-//!   `lister_load.rs`, playback in `media.rs`, web pages via `html.rs`
+//!   `lister_load.rs`, playback in `media.rs`, web pages via `html.rs`, the
+//!   picture strip along its top in `thumbs.rs`
 //! - `rename.rs`   – batch rename patterns ([N], [E], [C], ...) and clash checks
 //! - `fuzzy.rs`    – the fuzzy matcher used by "Go to" and the command palette
 //! - `search.rs`   – finding files (plocate + a live walk); the dialog is `search_ui.rs`
-//! - `places.rs`   – the drive menu (Alt+F1 / Alt+F2): places, drives, mounting
+//! - `docs.rs`     – the text inside PDF and Office files, for search and the viewer
+//! - `places.rs`   – the drive menu (Alt+F1 / Alt+F2): places, drives, mounting;
+//!   Windows shares in `smb.rs`
 //! - `open_with.rs` – "Open with" (Ctrl+Enter): apps for a file from .desktop files and mimeapps.list
 //! - `quickview.rs` – Quick view (Ctrl+Q): details of the item under the cursor
 //! - `properties.rs` – Properties (Alt+Enter): details and permissions
@@ -28,16 +31,19 @@
 //! - `update.rs`   – asks GitHub once a day whether a newer version is out
 //! - `filetypes.rs` – which kind a file is (picture, music, archive…), for its colour
 //! - `i18n.rs`     – the text shown, looked up by key in `lang/*.ftl` (`tr`, `tr!`)
+//! - `a11y.rs`     – what screen readers see of the painted lists
 
 // First, so `tr!` can be used in all the others.
 #[macro_use]
 mod i18n;
+mod a11y;
 mod actions;
 mod app;
 mod archive;
 mod checksum;
 mod commands;
 mod dialogs;
+mod docs;
 mod filetypes;
 mod fs_ops;
 mod html;
@@ -50,6 +56,7 @@ mod open_with;
 mod fuzzy;
 mod icons;
 mod pane;
+mod pdf_find;
 mod places;
 mod properties;
 mod quickview;
@@ -57,10 +64,12 @@ mod rename;
 mod search;
 mod search_ui;
 mod settings;
+mod smb;
 mod shared_file;
 mod stack;
 mod state;
 mod theme;
+mod thumbs;
 mod ui;
 mod update;
 

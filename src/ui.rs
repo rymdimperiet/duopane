@@ -164,7 +164,8 @@ impl App {
                         ui.label(egui::RichText::new(tr!("quick-find", text = &self.quick)).color(theme::c().accent));
                     } else if let Some(s) = &self.status {
                         if s.at.elapsed() < Duration::from_secs(if s.error { 8 } else { 5 }) {
-                            ui.label(egui::RichText::new(&s.text).color(if s.error { theme::c().error } else { theme::c().ok }));
+                            let r = ui.label(egui::RichText::new(&s.text).color(if s.error { theme::c().error } else { theme::c().ok }));
+                            crate::a11y::announce(&r, &s.text, s.error);
                         }
                     }
                 });
@@ -291,6 +292,10 @@ fn pane_ui(ui: &mut egui::Ui, pane: &mut Pane, idx: usize, active: bool, keys: b
         let small = FontId::proportional(body_size - 1.5);
 
         path_bar(ui, pane, idx, active, bookmarked, full_w, actions);
+        crate::a11y::list(ui, || {
+            let path = crate::app::tilde(&pane.path);
+            if idx == 0 { tr!("a11y-left-pane", path = &path) } else { tr!("a11y-right-pane", path = &path) }
+        });
 
         // Columns are as wide as the text they hold, unless dragged wider or narrower.
         let (fit_size, fit_date) = ui.ctx().fonts_mut(|f| {
@@ -411,9 +416,12 @@ fn pane_ui(ui: &mut egui::Ui, pane: &mut Pane, idx: usize, active: bool, keys: b
         ui.add_space(gap);
         let (foot_rect, _) = ui.allocate_exact_size(vec2(full_w, footer_h), Sense::hover());
         ui.painter().hline(foot_rect.x_range(), foot_rect.top(), Stroke::new(1.0_f32, theme::c().border));
-        let (dirs, files, sel, bytes) = pane.summary();
+        pane.count_folders();
+        let (dirs, files, sel, bytes, counting) = pane.summary();
         let text = if sel > 0 {
-            tr!("footer-selected", selected = sel, count = dirs + files, size = human_size(bytes))
+            // While folders are still being counted, the size so far, with "…".
+            let size = if counting { format!("{}…", human_size(bytes)) } else { human_size(bytes) };
+            tr!("footer-selected", selected = sel, count = dirs + files, size = size)
         } else {
             format!("{}, {}", tr!("count-folders", count = dirs), tr!("count-files", count = files))
         };
@@ -622,6 +630,7 @@ const ROW_MENU: &[(&str, &str)] = &[
     ("edit", "menu-edit"),
     ("rename", "menu-rename"),
     ("copy_in_place", "menu-copy-in-place"),
+    ("make_link", "menu-make-link"),
     ("copy", "menu-copy"),
     ("move", "menu-move"),
     ("clip_copy", "menu-clip-copy"),
@@ -631,7 +640,6 @@ const ROW_MENU: &[(&str, &str)] = &[
     ("drag_out", "menu-drag-out"),
     ("pack", "menu-pack"),
     ("unpack", "menu-unpack"),
-    ("folder_size", "menu-folder-size"),
     ("delete", "menu-delete"),
 ];
 
@@ -704,6 +712,8 @@ fn row_ui(
             ui.label(file_tip(e, truncated, pane.archive.is_some()));
         })
     };
+    // Read out by screen readers.
+    crate::a11y::row(&r, || if e.is_up() { tr!("a11y-up") } else { format!("{}, {}", e.name, file_tip(e, false, pane.archive.is_some()).replace('\n', ", ")) }, Some(selected));
     if !e.is_dir {
         painter.with_clip_rect(c_size).text(pos2(c_size.right() - 4.0, y), Align2::RIGHT_CENTER, human_size(e.size), small.clone(), dim);
     }
@@ -753,6 +763,9 @@ fn row_ui(
     if i == pane.cursor {
         // Where the keyboard's menu (Shift+Enter) opens.
         pane.cursor_rect = Some(bg.intersect(ui.clip_rect()));
+        if active {
+            crate::a11y::cursor(ui.ctx(), r.id, false);
+        }
     }
     r.context_menu(|ui| {
         let Some(e) = pane.entries.get(i) else { return };
@@ -1041,6 +1054,55 @@ mod tests {
         let _ = panes[0].navigate(&base.join("folder 119"));
         settle(&mut panes, &mut actions);
         assert_eq!(panes[0].scroll_offset, 0.0);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A screen reader hears the folder each pane shows, every row's name and
+    /// kind, which rows are selected, and the cursor row as the one in focus.
+    #[test]
+    fn screen_readers_hear_the_rows() {
+        let base = std::env::temp_dir().join(format!("duopane-a11y-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("Music")).unwrap();
+        std::fs::write(base.join("notes.txt"), b"hello").unwrap();
+        let base = base.canonicalize().unwrap();
+        let mut panes = [Pane::new(&base, false, false, SortKey::Name, true), Pane::new(&base, false, false, SortKey::Name, true)];
+        for p in &mut panes {
+            while p.is_loading() {
+                let _ = p.poll_loading();
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+        let notes = panes[0].entries.iter().position(|e| e.name == "notes.txt").unwrap();
+        panes[0].set_cursor(notes);
+        panes[0].toggle_selected(notes);
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut actions = Vec::new();
+        frame(&ctx, &mut panes, &mut actions, vec![]);
+        let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 600.0))), ..Default::default() };
+        let mut out = ctx.run_ui(input, |root| {
+            egui::CentralPanel::default().show(root, |ui| {
+                let (l, r) = panes.split_at_mut(1);
+                let mut widths = ColumnWidths::default();
+                ui.columns(2, |cols| {
+                    pane_ui(&mut cols[0], &mut l[0], 0, true, true, false, &mut widths, &mut actions);
+                    pane_ui(&mut cols[1], &mut r[0], 1, false, true, false, &mut widths, &mut actions);
+                });
+            });
+        });
+        let tree = out.platform_output.accesskit_update.take().unwrap();
+        out.drop_without_applying_deltas();
+        let node = |id| tree.nodes.iter().find(|(n, _)| *n == id).map(|(_, n)| n);
+        let label = |n: &egui::accesskit::Node| n.label().unwrap_or_default().to_string();
+        let focused = node(egui::accesskit_root_id().accesskit_id()).and_then(|r| r.active_descendant()).and_then(node).expect("the cursor row is in focus");
+        assert!(label(focused).starts_with("notes.txt, "), "{}", label(focused));
+        assert!(label(focused).contains("5 B"), "{}", label(focused));
+        assert_eq!(focused.is_selected(), Some(true));
+        let rows: Vec<String> = tree.nodes.iter().filter(|(_, n)| n.role() == egui::Role::ListBoxOption).map(|(_, n)| label(n)).collect();
+        assert!(rows.iter().any(|r| r.starts_with("Music, ")), "{rows:?}");
+        let where_ = crate::app::tilde(&base);
+        assert!(tree.nodes.iter().any(|(_, n)| n.role() == egui::Role::ListBox && label(n) == tr!("a11y-left-pane", path = &where_)));
         let _ = std::fs::remove_dir_all(&base);
     }
 

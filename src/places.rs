@@ -497,6 +497,25 @@ fn network(places: &[Place], recent: &[String], config_hosts: &[String]) -> Vec<
     let mut seen = Vec::new();
     let mut out = Vec::new();
     for (t, from_config) in recent.iter().map(|t| (t, false)).chain(config_hosts.iter().map(|t| (t, true))) {
+        if crate::smb::is_share(t) {
+            let Ok(share) = crate::smb::Share::parse(t) else { continue };
+            if !seen.contains(&share.label()) {
+                seen.push(share.label());
+                out.push(Place {
+                    section: Section::Network,
+                    name: share.label(),
+                    detail: tr!("places-smb"),
+                    path: None,
+                    device: None,
+                    fuse: false,
+                    can_unmount: true,
+                    space: None,
+                    sftp: Some(t.clone()),
+                    again: None,
+                });
+            }
+            continue;
+        }
         let Ok(target) = Target::parse(t) else { continue };
         if seen.contains(&target.label) || mounted.iter().any(|m| *m == target.mount_dir()) {
             continue;
@@ -528,8 +547,23 @@ fn network(places: &[Place], recent: &[String], config_hosts: &[String]) -> Vec<
         sftp: Some(String::new()),
         again: None,
     });
+    out.push(Place {
+        section: Section::Network,
+        name: tr!("places-connect-smb"),
+        detail: tr!("places-connect-smb-detail"),
+        path: None,
+        device: None,
+        fuse: false,
+        can_unmount: false,
+        space: None,
+        sftp: Some(SMB_NEW.into()),
+        again: None,
+    });
     out
 }
+
+/// What the "Connect to Windows share…" entry holds in place of a server.
+const SMB_NEW: &str = "smb:";
 
 /// The `Host` names in `~/.ssh/config`, without patterns like `*` or `!x`.
 fn ssh_config_hosts() -> Vec<String> {
@@ -658,6 +692,8 @@ pub enum PlacesOutcome {
     Sftp(usize, String),
     /// "Connect to SFTP…": ask for a server.
     AskSftp(usize),
+    /// "Connect to Windows share…": ask for one.
+    AskSmb(usize),
     /// Forget a recent server.
     Forget(String),
     /// Forget a mount Duopane would mount again.
@@ -673,12 +709,15 @@ pub struct PlacesMenu {
     updates: Option<mpsc::Receiver<Update>>,
     /// The pane's folders when the menu opened, to mark where each pane is.
     here: [PathBuf; 2],
+    /// The row scrolled into view last, so a new one (moved to with the
+    /// keys) is scrolled to once.
+    shown: Option<usize>,
 }
 
 impl PlacesMenu {
     pub fn new(pane: usize, places: Vec<Place>, here: [PathBuf; 2], ctx: &egui::Context) -> PlacesMenu {
         let updates = Some(look_up(&places, ctx));
-        let mut m = PlacesMenu { pane, places, selected: 0, updates, here };
+        let mut m = PlacesMenu { pane, places, selected: 0, updates, here, shown: None };
         m.select_current();
         m
     }
@@ -732,6 +771,7 @@ impl PlacesMenu {
         Some(match (&p.path, &p.sftp) {
             (Some(path), _) => PlacesOutcome::Open(self.pane, path.clone()),
             (None, Some(t)) if t.is_empty() => PlacesOutcome::AskSftp(self.pane),
+            (None, Some(t)) if t == SMB_NEW => PlacesOutcome::AskSmb(self.pane),
             (None, Some(t)) => PlacesOutcome::Sftp(self.pane, t.clone()),
             (None, None) => PlacesOutcome::Mount(self.pane, p.clone()),
         })
@@ -811,71 +851,82 @@ impl PlacesMenu {
         let mut outcome = None;
         let th = theme::c();
         let area = egui::Area::new(egui::Id::unique("places_menu")).order(egui::Order::Foreground).fixed_pos(at[self.pane]);
+        // A long list scrolls rather than running out of the window; the hint
+        // below it and the frame round it need some room too.
+        let room = (ctx.content_rect().bottom() - at[self.pane].y - 70.0).max(160.0);
+        let scroll_to = (self.shown != Some(self.selected)).then_some(self.selected);
+        self.shown = Some(self.selected);
         let r = area.show(ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.set_width(460.0);
-                let font = FontId::proportional(ui.style().text_styles[&egui::TextStyle::Body].size);
-                let small = egui::TextStyle::Small.resolve(ui.style());
-                let row_h = theme::row_height(font.size) + small.size + 2.0;
-                ui.spacing_mut().item_spacing.y = 0.0;
-                let here = [self.current(0), self.current(1)];
-                let mut last = None;
-                for i in 0..n {
-                    let p = &self.places[i];
-                    if last != Some(p.section) {
-                        last = Some(p.section);
-                        // A line between sections, then the section's name.
-                        if i > 0 {
-                            ui.add_space(6.0);
-                            let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-                            ui.painter().hline(line.x_range(), line.center().y, egui::Stroke::new(1.0_f32, th.dim.gamma_multiply(0.5)));
-                            ui.add_space(6.0);
-                        } else {
-                            ui.add_space(2.0);
+                egui::ScrollArea::vertical().max_height(room).auto_shrink([false, true]).show(ui, |ui| {
+                    let font = FontId::proportional(ui.style().text_styles[&egui::TextStyle::Body].size);
+                    let small = egui::TextStyle::Small.resolve(ui.style());
+                    let row_h = theme::row_height(font.size) + small.size + 2.0;
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    let here = [self.current(0), self.current(1)];
+                    let mut last = None;
+                    for i in 0..n {
+                        let p = &self.places[i];
+                        if last != Some(p.section) {
+                            last = Some(p.section);
+                            // A line between sections, then the section's name.
+                            if i > 0 {
+                                ui.add_space(6.0);
+                                let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+                                ui.painter().hline(line.x_range(), line.center().y, egui::Stroke::new(1.0_f32, th.dim.gamma_multiply(0.5)));
+                                ui.add_space(6.0);
+                            } else {
+                                ui.add_space(2.0);
+                            }
+                            ui.label(egui::RichText::new(p.section.title().to_uppercase()).small().strong().color(th.accent));
+                            ui.add_space(3.0);
                         }
-                        ui.label(egui::RichText::new(p.section.title().to_uppercase()).small().strong().color(th.accent));
-                        ui.add_space(3.0);
+                        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
+                        let paint = ui.painter_at(rect);
+                        if i == self.selected {
+                            paint.rect_filled(rect, 0.0, th.cursor);
+                        } else if resp.hovered() {
+                            paint.rect_filled(rect, 0.0, th.text.gamma_multiply(0.05));
+                        }
+                        let top = rect.top() + row_h * 0.08;
+                        let on = i == self.selected;
+                        let color = if p.path.is_some() || p.sftp.is_some() { th.folder } else { th.dim };
+                        let color = if on { theme::on_bar(color) } else { color };
+                        let dim = if on { theme::on_bar(th.dim) } else { th.dim };
+                        let mark_color = if on { theme::on_bar(th.selected) } else { th.selected };
+                        let icon = match p.section {
+                            Section::Places | Section::Bookmarks => "🗀",
+                            Section::Network => "🖧",
+                            _ if p.fuse => "🖧",
+                            _ => "🖴",
+                        };
+                        paint.text(pos2(rect.left() + 8.0, top), Align2::LEFT_TOP, icon, font.clone(), color);
+                        let name_r = paint.text(pos2(rect.left() + 32.0, top), Align2::LEFT_TOP, &p.name, font.clone(), color);
+                        // Which pane is in it now.
+                        let mark = match (here[0] == Some(i), here[1] == Some(i)) {
+                            (true, true) => format!("◂ {}", tr!("places-here-both")),
+                            (true, false) => format!("◂ {}", tr!("places-here-left")),
+                            (false, true) => format!("◂ {}", tr!("places-here-right")),
+                            _ => String::new(),
+                        };
+                        paint.text(pos2(name_r.right() + 10.0, name_r.center().y), Align2::LEFT_CENTER, mark, small.clone(), mark_color);
+                        if let Some((free, total)) = p.space {
+                            let t = tr!("places-free-of", free = human_size(free), total = human_size(total));
+                            paint.text(pos2(rect.right() - 8.0, name_r.center().y), Align2::RIGHT_CENTER, t, small.clone(), dim);
+                        }
+                        let detail = egui::Rect::from_min_max(pos2(rect.left() + 32.0, name_r.bottom()), pos2(rect.right() - 8.0, rect.bottom()));
+                        paint.with_clip_rect(detail).text(detail.left_top(), Align2::LEFT_TOP, &p.detail, small.clone(), dim);
+                        if scroll_to == Some(i) {
+                            resp.scroll_to_me(None);
+                        }
+                        if resp.clicked() {
+                            self.selected = i;
+                            self.shown = Some(i);
+                            outcome = self.pick();
+                        }
                     }
-                    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
-                    let paint = ui.painter_at(rect);
-                    if i == self.selected {
-                        paint.rect_filled(rect, 0.0, th.cursor);
-                    } else if resp.hovered() {
-                        paint.rect_filled(rect, 0.0, th.text.gamma_multiply(0.05));
-                    }
-                    let top = rect.top() + row_h * 0.08;
-                    let on = i == self.selected;
-                    let color = if p.path.is_some() || p.sftp.is_some() { th.folder } else { th.dim };
-                    let color = if on { theme::on_bar(color) } else { color };
-                    let dim = if on { theme::on_bar(th.dim) } else { th.dim };
-                    let mark_color = if on { theme::on_bar(th.selected) } else { th.selected };
-                    let icon = match p.section {
-                        Section::Places | Section::Bookmarks => "🗀",
-                        Section::Network => "🖧",
-                        _ if p.fuse => "🖧",
-                        _ => "🖴",
-                    };
-                    paint.text(pos2(rect.left() + 8.0, top), Align2::LEFT_TOP, icon, font.clone(), color);
-                    let name_r = paint.text(pos2(rect.left() + 32.0, top), Align2::LEFT_TOP, &p.name, font.clone(), color);
-                    // Which pane is in it now.
-                    let mark = match (here[0] == Some(i), here[1] == Some(i)) {
-                        (true, true) => format!("◂ {}", tr!("places-here-both")),
-                        (true, false) => format!("◂ {}", tr!("places-here-left")),
-                        (false, true) => format!("◂ {}", tr!("places-here-right")),
-                        _ => String::new(),
-                    };
-                    paint.text(pos2(name_r.right() + 10.0, name_r.center().y), Align2::LEFT_CENTER, mark, small.clone(), mark_color);
-                    if let Some((free, total)) = p.space {
-                        let t = tr!("places-free-of", free = human_size(free), total = human_size(total));
-                        paint.text(pos2(rect.right() - 8.0, name_r.center().y), Align2::RIGHT_CENTER, t, small.clone(), dim);
-                    }
-                    let detail = egui::Rect::from_min_max(pos2(rect.left() + 32.0, name_r.bottom()), pos2(rect.right() - 8.0, rect.bottom()));
-                    paint.with_clip_rect(detail).text(detail.left_top(), Align2::LEFT_TOP, &p.detail, small.clone(), dim);
-                    if resp.clicked() {
-                        self.selected = i;
-                        outcome = self.pick();
-                    }
-                }
+                });
                 ui.add_space(8.0);
                 let unmount = match self.places.get(self.selected) {
                     Some(p) if p.can_unmount && (p.sftp.is_some() || p.again.is_some()) => format!("   {}", tr!("places-del-forgets")),
@@ -1236,7 +1287,7 @@ mod tests {
             Place { can_unmount: true, ..Place::folder(Section::Drives, "gdrive", "/home/me/gdrive".into()) },
         ];
         // No lookups in the test: just the given places.
-        let mut m = PlacesMenu { pane: 0, places, selected: 0, updates: None, here: ["/home/me/Music".into(), "/etc".into()] };
+        let mut m = PlacesMenu { pane: 0, places, selected: 0, updates: None, here: ["/home/me/Music".into(), "/etc".into()], shown: None };
         m.select_current();
         assert_eq!(m.selected, 0, "starts on where the pane is");
         // Right moves to the right pane's menu, which starts on Root (it's in /etc).
@@ -1279,10 +1330,11 @@ mod tests {
     #[test]
     fn network_section() {
         let mounted = Place::folder(Section::Drives, "nas", Target::parse("nas").unwrap().mount_dir());
-        let n = network(&[mounted], &["per@pi:/data".to_string()], &["nas".to_string(), "box".to_string()]);
+        let n = network(&[mounted], &["per@pi:/data".to_string(), r"\\nas\music".to_string()], &["nas".to_string(), "box".to_string()]);
         let names: Vec<_> = n.iter().map(|p| p.name.as_str()).collect();
-        assert_eq!(names, ["per@pi_data", "box", "Connect to SFTP…"], "nas is already mounted");
-        assert!(n[0].can_unmount && !n[1].can_unmount, "only recent servers can be forgotten");
+        assert_eq!(names, ["per@pi_data", "nas/music", "box", "Connect to SFTP…", "Connect to Windows share…"], "nas is already mounted");
+        assert!(n[0].can_unmount && n[1].can_unmount && !n[2].can_unmount, "only recent servers can be forgotten");
+        assert_eq!(n[1].detail, tr!("places-smb"));
     }
 
     #[test]

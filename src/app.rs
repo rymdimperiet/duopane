@@ -3,7 +3,7 @@
 
 use crate::commands::{self, Command, Shortcut};
 use crate::fs_ops::{self, JobHandle, JobSpec};
-use crate::pane::{human_size, Pane};
+use crate::pane::Pane;
 use crate::settings::Settings;
 use crate::theme;
 use eframe::egui::{self, Event, Key};
@@ -35,11 +35,14 @@ pub enum InputPurpose {
     Transfer { mv: bool, sources: Vec<PathBuf>, from_stack: bool },
     /// Shift+F5: a copy of this, next to it, under the name typed.
     CopyInPlace(PathBuf),
+    /// Ctrl+Shift+S: symbolic links to these, in the folder typed (or under
+    /// the name typed, for one).
+    Link(Vec<PathBuf>),
     /// Select (or deselect) by mask.
     Mask { select: bool },
     /// Copy entries out of the archive being browsed.
     Extract { archive: PathBuf, items: Vec<String>, base: String },
-    /// "Connect to SFTP…" from the drive menu, for this pane.
+    /// "Connect to SFTP…" or "Connect to Windows share…" from the drive menu, for this pane.
     Sftp { pane: usize },
     /// The password for an SFTP server (shown as dots, never saved).
     SftpPassword { pane: usize, target: String },
@@ -85,6 +88,8 @@ pub enum Modal {
     Search(crate::search_ui::SearchDialog),
     /// About Duopane (Shift+F1).
     About,
+    /// The first start: the keys to know.
+    Welcome,
     /// The drive menu (Alt+F1 / Alt+F2).
     Places(crate::places::PlacesMenu),
     /// The right-click menu opened from the keyboard (Shift+Enter), with each item's keys.
@@ -139,7 +144,6 @@ pub struct App {
     last_save: Instant,
     title: String,
     pub(crate) actions: Vec<Action>,
-    pub(crate) size_rx: Option<mpsc::Receiver<(usize, u64)>>,
     /// A drive being mounted or unmounted, or an SFTP server being connected.
     pub(crate) mount_job: Option<MountJob>,
     /// A newer release, once known (shown in the key bar and the About box).
@@ -187,8 +191,14 @@ pub(crate) const QUICK_SEARCH_MS: u64 = 1500;
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, args: Vec<PathBuf>) -> Self {
+        // Neither file yet: Duopane has never run here.
+        let first_run = !Settings::file().exists() && !crate::state::State::file().exists();
         let (settings, settings_error) = Settings::load();
         let mut state = crate::state::State::load();
+        if first_run {
+            // Written now, so the welcome shows only once.
+            let _ = crate::settings::write_file(&crate::state::State::file(), &state.to_text());
+        }
         if let Some(dir) = crate::state::State::file().parent() {
             fs_ops::start_journal(&dir.join("parts"));
         }
@@ -236,7 +246,7 @@ impl App {
             settings_merged: false,
             commands: commands::builtin(),
             bindings: HashMap::new(),
-            modal: None,
+            modal: first_run.then_some(Modal::Welcome),
             job: None,
             queue: VecDeque::new(),
             status: None,
@@ -247,7 +257,6 @@ impl App {
             last_save: Instant::now(),
             title: String::new(),
             actions: Vec::new(),
-            size_rx: None,
             mount_job: None,
             update: None,
             update_rx: None,
@@ -518,12 +527,6 @@ impl App {
                 }
             }
         }
-        if let Some(rx) = &self.size_rx {
-            if let Ok((n, bytes)) = rx.try_recv() {
-                self.size_rx = None;
-                self.set_status(tr!("size-of", count = n, size = human_size(bytes)), false);
-            }
-        }
         if let Some(report) = self.checksum.as_ref().and_then(|(rx, _)| rx.try_recv().ok()) {
             self.checksum = None;
             self.status = None;
@@ -603,6 +606,8 @@ impl App {
             let ev = events[consumed].clone();
             consumed += 1;
             match ev {
+                // Ctrl, Shift and Alt pressed on their own (egui reports those too).
+                Event::Key { key, .. } if Shortcut::is_modifier(key) => {}
                 Event::Key { key, pressed: true, modifiers, .. } if self.stack_view.focused => {
                     skip_text = true;
                     let shortcut = Shortcut::from_event(key, modifiers);
@@ -816,10 +821,11 @@ impl App {
         let Some(l) = self.lister.as_mut() else { return };
         let mut volume = self.state.volume;
         let action = l.ui(root, &mut volume);
-        let wrap = l.wrap;
-        if volume != self.state.volume || wrap != self.settings.lister_wrap {
+        let (wrap, strip) = (l.wrap, l.show_strip);
+        if volume != self.state.volume || wrap != self.settings.lister_wrap || strip != self.settings.lister_strip {
             self.state.volume = volume;
             self.settings.lister_wrap = wrap;
+            self.settings.lister_strip = strip;
             self.dirty = true;
         }
         if !matches!(action, crate::lister::ListerAction::None) {
@@ -832,6 +838,7 @@ impl App {
             crate::lister::ListerAction::Close => self.lister = None,
             crate::lister::ListerAction::Next => self.lister_step(1),
             crate::lister::ListerAction::Prev => self.lister_step(-1),
+            crate::lister::ListerAction::Show(i) => self.lister_show_picture(i),
         }
         ctx.request_repaint_after(Duration::from_millis(500));
     }
@@ -930,6 +937,15 @@ impl eframe::App for App {
     /// drag's own events are turned into them here, so egui sees the drag move
     /// over the panes and be dropped (or end elsewhere) as if it were its own.
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        // DUOPANE_KEYS=1: print the keys as they arrive, to find out where one
+        // goes missing (a desktop shortcut, the keyboard layout, egui).
+        if std::env::var_os("DUOPANE_KEYS").is_some() {
+            for e in &raw.events {
+                if matches!(e, Event::Key { .. } | Event::Text(_) | Event::Copy | Event::Cut | Event::Paste(_) | Event::ModifiersChanged(_)) {
+                    eprintln!("{e:?}");
+                }
+            }
+        }
         // In the main window, Tab switches panes. egui would also move its keyboard
         // focus to the first button on screen (F2 Rename) and flash a frame round
         // it, so Tab is held back from egui here and handed to `handle_keys`.
@@ -983,8 +999,8 @@ impl eframe::App for App {
         self.save_if_dirty();
         self.apply_merged_settings(ctx);
         let busy = self.job.is_some()
-            || self.size_rx.is_some()
             || self.panes.iter().any(Pane::is_loading)
+            || self.panes.iter().any(Pane::counting_folders)
             || self.quick_view.as_ref().is_some_and(|q| q.busy());
         ctx.request_repaint_after(Duration::from_millis(if busy { 100 } else { 1000 }));
     }

@@ -105,7 +105,7 @@ pub fn toggle(stack: &mut Vec<PathBuf>, paths: Vec<PathBuf>) -> (usize, usize) {
 pub const WORKS_HERE: &[&str] = &[
     "open", "open_external", "row_menu", "open_with", "view", "edit", "rename", "copy_in_place", "copy", "move",
     "delete", "delete_permanently", "properties", "checksum", "copy_path", "clip_copy", "clip_cut", "drag_out",
-    "pack", "unpack", "folder_size", "stack", "stack_reveal", "stack_focus", "switch_pane", "stack_clear",
+    "pack", "unpack", "make_link", "stack", "stack_reveal", "stack_focus", "switch_pane", "stack_clear",
     "command_palette", "go_to", "edit_settings", "help", "about", "quit", "toggle_key_bar", "toggle_stacked",
 ];
 
@@ -449,6 +449,10 @@ impl StackView {
                             }
                             let is_dir = info.as_ref().is_some_and(|i| i.is_dir);
                             let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string());
+                            crate::a11y::row(&resp, || crate::app::tilde(p), Some(selected));
+                            if on_bar {
+                                crate::a11y::cursor(ui.ctx(), resp.id, false);
+                            }
                             let color = if selected { th.selected } else if missing { th.dim } else if is_dir { th.folder } else { th.text };
                             let color = if on_bar && !selected { theme::on_bar(color) } else { color };
                             let dim = if on_bar { theme::on_bar(th.dim) } else { th.dim };

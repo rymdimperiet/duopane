@@ -121,6 +121,13 @@ pub fn load(path: &Path, mode: Mode, dark: bool, plugins: &[ListerPlugin]) -> Lo
         return Loaded::Text(doc);
     }
     let e = ext(path);
+    // Text mode on a PDF or Office file: the text inside (where Find files
+    // found something, say).
+    if mode == Mode::Text && crate::docs::is_document(path) {
+        if let Some(t) = crate::docs::text(path) {
+            return Loaded::Text(make_text(&t, "txt", tr!("lister-text-from-document"), dark));
+        }
+    }
     if mode == Mode::Auto {
         let name = path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
         for p in plugins {
@@ -394,12 +401,9 @@ fn pdf_pages(path: &Path) -> Option<usize> {
 }
 
 fn pdf_text(path: &Path, dark: bool) -> Loaded {
-    match Command::new("pdftotext").args(["-layout"]).arg(path).arg("-").output() {
-        Ok(o) if o.status.success() => {
-            let t = String::from_utf8_lossy(&o.stdout).into_owned();
-            Loaded::Text(make_text(&t, "txt", tr!("lister-text-from-pdf"), dark))
-        }
-        _ => Loaded::Error(tr!("lister-pdf-unreadable")),
+    match crate::docs::text(path) {
+        Some(t) => Loaded::Text(make_text(&t, "txt", tr!("lister-text-from-pdf"), dark)),
+        None => Loaded::Error(tr!("lister-pdf-unreadable")),
     }
 }
 

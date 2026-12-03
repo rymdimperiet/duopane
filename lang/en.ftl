@@ -169,6 +169,12 @@ conflict-folder = Folder
 conflict-bytes = { $bytes } bytes
 unknown-date = unknown date
 palette-apps = Type to find an app…
+palette-f2-hint = F2: change the key of the command picked
+palette-press-key = Press the new key…
+palette-capture-hint = Press the new key. Del: no key. Backspace: the default. Esc: leave it.
+keys-now = { $command }: { $keys }
+keys-none = no key
+key-taken-from = { $key } was taken from "{ $command }"
 palette-commands = Type to find a command…
 palette-go-to = Folder name or path (Tab completes)
 palette-no-matches = No matches
@@ -180,6 +186,21 @@ kind-archives = Archives
 kind-code = Code
 kind-programs = Programs
 kind-temporary = Temporary
+welcome-title = Welcome to Duopane
+welcome-intro = A dual pane file manager where the keyboard does most of the work. Some keys to start with:
+welcome-panes = Switch between the panes
+welcome-open = Open a folder or file, go up a folder
+welcome-select = Select files (or click with Ctrl or Shift)
+welcome-copy = Copy, move to the other pane
+welcome-go-to = Go to a folder you've been to, by a few letters of its name
+welcome-find = Find files, and text inside them
+welcome-stack = The stack: gather files from anywhere, then copy them all at once
+welcome-palette = Every command, by name
+welcome-help = All the keys
+welcome-more = Typing a name jumps to it. Right-click for more. The bar at the bottom shows what the F-keys do, also with Ctrl, Shift or Alt held.
+welcome-again = To see this again: Ctrl+Shift+P, then type Welcome.
+welcome-start = Start
+welcome-appearance = Colours and fonts…
 about-title = About Duopane
 about-version = Version { $version }
 about-newer = Version { $version } is out
@@ -256,6 +277,15 @@ extract-to = Copy { $what } out of the archive to:
 hint-folder = Folder
 move-to = Move { $what } to:
 copy-to = Copy { $what } to:
+link-to = Make a link to { $what } in:
+nothing-to-link = Nothing to link to
+no-links-in-archive = Links can't go into or out of an archive
+couldnt-link = Couldn't make a link "{ $name }": { $error }
+links-made =
+    { $count ->
+        [one] Made a link
+       *[other] Made { $count } links
+    }
 hint-folder-or-name = Folder (or a new name)
 into-archive = Can't copy into an archive yet
 nothing-to-drag = Nothing to drag here
@@ -275,7 +305,6 @@ delete-button = Delete
 trash-title = Move to trash
 trash-question = Move { $what } to the trash?
 couldnt-open-terminal = Couldn't open a terminal: { $error }
-calculating-size = Calculating size…
 help-move = Up, Down, PgUp, PgDn, Home, End: move (Shift selects)
 help-select = Space, Insert: select
 help-numpad = Numpad + - *: select by mask, deselect by mask, invert
@@ -314,11 +343,6 @@ couldnt-read-trash = Couldn't read the trash: { $error }
 restore-gone = { $path }: no longer in the trash
 restore-taken = { $path }: the name is taken now
 restore-unsupported = Can't restore from the trash on this system yet
-size-unpacked =
-    { $count ->
-        [one] 1 item
-       *[other] { $count } items
-    }: { $size } (unpacked)
 
 ## Background jobs: what they're doing, and what they did
 
@@ -396,11 +420,6 @@ job-with-problems =
 job-problems-title = Some items failed
 clipboard-empty = No files on the clipboard
 quick-no-match = No name matches "{ $text }"
-size-of =
-    { $count ->
-        [one] 1 item
-       *[other] { $count } items
-    }: { $size }
 
 ## Problems during copy, move and delete (shown after "name: ")
 
@@ -441,6 +460,8 @@ cmd-compare = Compare folders
 cmd-select-type = Select same type
 cmd-unselect-type = Deselect same type
 cmd-copy-in-place = Copy here as…
+cmd-make-link = Make link…
+cmd-welcome = Welcome
 cmd-restore-trashed = Restore from trash
 cmd-checksum = Checksum (SHA-256)
 cmd-properties = Properties…
@@ -483,7 +504,6 @@ cmd-then-sort-name = Second sort: name
 cmd-then-sort-extension = Second sort: type
 cmd-then-sort-modified = Second sort: date
 cmd-then-sort-size = Second sort: size
-cmd-folder-size = Calculate size
 cmd-cancel-job = Cancel file operation
 cmd-edit-settings = Edit settings file
 cmd-reload-settings = Reload settings file
@@ -535,6 +555,11 @@ quick-find = Find: { $text }
 divider-tip =
     Drag to move. Double-click: back to the middle.
     Ctrl+double-click: reset the columns too.
+# Read out by screen readers
+a11y-left-pane = Left pane, { $path }
+a11y-right-pane = Right pane, { $path }
+a11y-up = Up one level
+
 tip-modified = Modified { $date }
 tip-link = Link to { $target }
 column-name = Name
@@ -566,6 +591,7 @@ menu-open-with = Open with…
 menu-edit = Edit
 menu-rename = Rename…
 menu-copy-in-place = Copy here as…
+menu-make-link = Make link…
 menu-copy = Copy to other pane…
 menu-move = Move to other pane…
 menu-clip-copy = Copy
@@ -575,7 +601,6 @@ menu-copy-path = Copy path
 menu-drag-out = Drag to another app…
 menu-pack = Pack (compress)…
 menu-unpack = Unpack…
-menu-folder-size = Calculate size
 menu-delete = Move to trash
 column-edge-tip =
     Drag to resize. Double-click: fit.
@@ -735,6 +760,16 @@ places-mounted-before = mounted before
 places-from-ssh-config = from ~/.ssh/config
 places-connect-sftp = Connect to SFTP…
 places-connect-sftp-detail = Any server you can ssh to (needs sshfs)
+places-connect-smb = Connect to Windows share…
+places-connect-smb-detail = A shared folder on a Windows PC or a NAS
+places-smb = Windows share
+smb-title = Connect to Windows share
+smb-hint = //server/share, or //user@server/share to log in as someone else
+smb-bad-target = Type it as //server/share
+smb-missing = Needs kio-fuse (KDE) or gvfs-smb (GNOME and others) installed
+smb-no-folder = connected, but couldn't find where gvfs put it
+smb-wrong-password = the user name or password wasn't accepted
+smb-password-hint = The password isn't saved. Another user: //user@server/share.
 sftp-bad-port = "{ $text }" isn't a port number
 sftp-bad-target = Type it as user@host:/folder, or just host
 places-here-both = both
@@ -774,9 +809,9 @@ lister-text = Text
 lister-preview = Preview
 lister-find-label = Find:
 lister-keys-media = Space play/pause   ←/→ seek   ↑/↓ volume   N/P next/previous   Esc close
-lister-keys-pdf = ↑/↓ scroll   PgUp/PgDn page   +/−/0 zoom   N/P next/previous   Esc close
-lister-keys-picture = +/−/0 zoom   Arrows pan   N/P next/previous   Esc close
-lister-keys-markdown = ↑/↓ scroll   2 source   3 hex   N/P next/previous   Esc close
+lister-keys-pdf = ↑/↓ scroll   PgUp/PgDn page   +/−/0 zoom   Ctrl+F find   N/P next/previous   Esc close
+lister-keys-picture = +/−/0 zoom   Arrows pan   N/P next/previous   T thumbnails   Esc close
+lister-keys-markdown = ↑/↓ scroll   Ctrl+F find   2 source   3 hex   N/P next/previous   Esc close
 lister-keys-text = Ctrl+F find   W wrap   1/2/3 preview/text/hex   N/P next/previous   Esc close
 lister-loading = Loading…
 lister-about-markdown =
@@ -801,6 +836,9 @@ lister-about-pdf = PDF, page { $page } of { $pages }, { $size }
 lister-cant-play = Can't play this file.
 lister-line = Line { $line }
 lister-not-found = Not found
+lister-hit = { $n } of { $count }
+lister-searching = Searching…
+lister-pdf-hit = { $n } of { $count }, page { $page }
 lister-rendering = Rendering page…
 
 ## Loading files into the viewer
@@ -824,6 +862,7 @@ lister-too-big-to-colour = too big to colour
 lister-cant-show-picture = Can't show this picture: { $error }
 lister-cant-read-picture = Can't read the picture: { $error }
 lister-text-from-pdf = Text taken from the PDF
+lister-text-from-document = Text taken from the document
 lister-unknown-document = Unknown document type
 
 ## Font weights (Appearance)
@@ -855,10 +894,13 @@ search-show-all = Show all in the pane
 search-go-to = Go to it
 search-everywhere = Everywhere
 search-title = Find files
-search-hint = Words to find, e.g. holiday jpg
+search-hint = Words in the name, e.g. holiday jpg, or "text" inside files
 search-help =
-    All words must match, in any order. ↓ past the last result reaches the buttons.
+    All words must be in the name or path, in any order. ↓ past the last result reaches the buttons.
     Filters:  *.pdf  >10mb  <1kb  @today  @week  @month  @2025  @2025-11  @folders  @files
+    Inside files (PDF and Office too):  "exact text"   -"without this"   /regex/   Case matters only with a capital letter.
+search-show-line = Show the line
+search-text-not-everywhere = Text inside files isn't searched everywhere (Tab: this folder or home)
 search-type = Type to search
 search-searching = Searching…
 search-nothing = Nothing found

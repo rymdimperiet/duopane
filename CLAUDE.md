@@ -26,7 +26,9 @@ rustfmt's default and a blanket reformat touches hundreds of places.
 results shown as one), `search.rs` + `search_ui.rs` (Find files), `quickview.rs`
 (Ctrl+Q), `places.rs` (Alt+F1/F2 drive menu, mounting), `open_with.rs` (Ctrl+Enter),
 `fs_ops.rs` (background copy/move/delete/pack/unpack jobs), `archive.rs`
-(zip/tar), `lister*.rs` + `media.rs` (F3 viewer), `settings.rs`, `state.rs`
+(zip/tar), `lister*.rs` + `media.rs` (F3 viewer; `thumbs.rs` its picture strip,
+`pdf_find.rs` Ctrl+F in PDFs), `docs.rs` (text inside PDF/Office files),
+`smb.rs` (Windows shares), `a11y.rs` (screen readers), `settings.rs`, `state.rs`
 (open folders, stack, visited folders: what's remembered rather than chosen),
 `shared_file.rs` (how both are written), `theme.rs`.
 
@@ -43,6 +45,8 @@ results shown as one), `search.rs` + `search_ui.rs` (Find files), `quickview.rs`
   existing file by the job's `ConflictPolicy`. The default `Ask` pauses the job
   and shows `dialogs::ConflictDialog` (Double Commander's choices). Copy, move,
   unpack and extract all use it, so a new job that writes files should too.
+- A symbolic link (Ctrl+Shift+S, `fs_ops::make_link`) never replaces anything
+  already at its name, not even a broken link.
 - A move across drives (or into an existing folder) deletes each original only
   after it has been copied, so skipped files stay where they were.
 - Drops with the mouse open the Copy/Move dialog; they never act directly.

@@ -29,7 +29,7 @@ flate2 = "1"
 regex = "1"
 rodio = { version = "0.23", default-features = false, features = ["playback", "symphonia-all"] }
 # Lister: Markdown rendered as a formatted page, with its pictures
-egui_commonmark = { version = "0.26", default-features = false, features = ["pulldown_cmark", "load-images", "better_syntax_highlighting"] }
+egui_commonmark = { version = "0.26", default-features = false, features = ["pulldown_cmark", "load-images", "better_syntax_highlighting", "regex"] }
 egui_extras = { version = "0.37", default-features = false, features = ["file", "image"] }
 # Appearance: list and load the fonts installed on the system
 fontdb = "0.24"
@@ -39,6 +39,11 @@ ignore = "0.4"
 kamadak-exif = "0.6"
 fluent-bundle = "0.16"
 unic-langid = "0.9"
+# Find files: text inside files, with ripgrep's own search (binary files skipped,
+# UTF-16 read by its byte-order mark).
+grep-searcher = "0.1.17"
+grep-regex = "0.1.14"
+grep-matcher = "0.1.9"
 
 [target.'cfg(unix)'.dependencies]
 # Free space for the drive menu (statvfs); already comes with the other crates.

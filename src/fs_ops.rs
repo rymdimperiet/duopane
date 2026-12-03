@@ -1,7 +1,7 @@
 //! Copy, move and delete, run on a background thread so the window stays responsive.
 
 use std::fs::{self, File};
-use std::io::{Read, Seek, Write};
+use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
@@ -443,6 +443,17 @@ fn run(spec: JobSpec, tx: mpsc::Sender<JobMsg>, cancel: Arc<AtomicBool>) {
     let _ = ctx.tx.send(JobMsg::Done { errors: ctx.errors, cancelled, copied: ctx.whole });
 }
 
+/// Makes a symbolic link at `link` pointing to `target`. Never replaces
+/// anything already at `link`, not even a broken link.
+pub fn make_link(target: &Path, link: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(target, link);
+    #[cfg(windows)]
+    return if target.is_dir() { std::os::windows::fs::symlink_dir(target, link) } else { std::os::windows::fs::symlink_file(target, link) };
+    #[cfg(not(any(unix, windows)))]
+    return Err(io::Error::from(io::ErrorKind::Unsupported));
+}
+
 /// True when `a` and `b` name the same directory entry (same device and inode,
 /// links not followed), e.g. "Readme" and "README" on a drive that ignores case.
 pub fn same_entry(a: &Path, b: &Path) -> bool {
@@ -550,6 +561,14 @@ fn copy_tree(src: &Path, dst: &Path, ctx: &mut Ctx, placed: bool) {
         return;
     }
     let ft = meta.file_type();
+    // Moving on one drive: a rename does it at once, a whole folder included.
+    // Only a folder going into one that's already there has its contents merged
+    // one by one (each settled by `place` above). Across drives the rename
+    // fails and the copy below runs.
+    if ctx.moving && !(ft.is_dir() && is_real_dir(&dst)) && fs::rename(src, &dst).is_ok() {
+        ctx.done += if ft.is_dir() { tree_size(&dst) } else { meta.len() };
+        return;
+    }
     if ft.is_symlink() {
         let target = match fs::read_link(src) {
             Ok(t) => t,
@@ -641,16 +660,42 @@ fn copy_file(src: &Path, dst: &Path, meta: &fs::Metadata, ctx: &mut Ctx) -> bool
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
         let mut output = opts.open(&tmp)?;
-        let mut buf = vec![0u8; 1 << 20];
+        let mut buf = Vec::new();
+        // The kernel's own copy first: no trip through Duopane, and on btrfs or
+        // XFS a "reflink" that's instant and shares the space until changed.
+        let mut fast = cfg!(target_os = "linux");
+        let mut copied = 0u64;
         loop {
             if ctx.cancelled() {
                 return Ok(false);
             }
-            let n = input.read(&mut buf)?;
+            let n = if fast {
+                match kernel_copy(&input, &output) {
+                    // 0 can also mean "can't" (files in /proc and /sys claim to
+                    // be empty): read it the ordinary way to be sure.
+                    Ok(0) if copied == 0 || copied < meta.len() => {
+                        fast = false;
+                        continue;
+                    }
+                    Ok(n) => n,
+                    Err(_) if copied == 0 => {
+                        fast = false; // not on this drive (or between these two)
+                        continue;
+                    }
+                    Err(e) => return Err(e),
+                }
+            } else {
+                if buf.is_empty() {
+                    buf = vec![0u8; 1 << 20];
+                }
+                let n = input.read(&mut buf)?;
+                output.write_all(&buf[..n])?;
+                n
+            };
             if n == 0 {
                 break;
             }
-            output.write_all(&buf[..n])?;
+            copied += n as u64;
             ctx.done += n as u64;
             ctx.report(src, false);
         }
@@ -674,6 +719,26 @@ fn copy_file(src: &Path, dst: &Path, meta: &fs::Metadata, ctx: &mut Ctx) -> bool
             false
         }
     }
+}
+
+/// Copies the next chunk from `input` to `output` inside the kernel
+/// (`copy_file_range`), moving both files' positions on. 0 at the end.
+#[cfg(target_os = "linux")]
+fn kernel_copy(input: &File, output: &File) -> std::io::Result<usize> {
+    use std::os::fd::AsRawFd;
+    // Small enough to report progress and notice cancelling often.
+    const CHUNK: usize = 16 << 20;
+    let n = unsafe { libc::copy_file_range(input.as_raw_fd(), std::ptr::null_mut(), output.as_raw_fd(), std::ptr::null_mut(), CHUNK, 0) };
+    if n < 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(n as usize)
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn kernel_copy(_: &File, _: &File) -> std::io::Result<usize> {
+    Err(std::io::ErrorKind::Unsupported.into())
 }
 
 /// "dir/report.pdf" -> "dir/.report.pdf.duopane-part" (unused name, same folder so
@@ -1067,6 +1132,59 @@ mod tests {
     }
 
     #[test]
+    fn copies_whole_files_the_fast_way_and_the_slow_way() {
+        let base = fresh("fastcopy");
+        // Bigger than one kernel chunk, with content that shows any slip.
+        let big: Vec<u8> = (0..40_000_000u32).map(|i| (i % 251) as u8).collect();
+        fs::write(base.join("big.bin"), &big).unwrap();
+        let mut items = vec![(base.join("big.bin"), base.join("big copy.bin"))];
+        // A file that claims to be empty but isn't: the kernel copy gives up on
+        // those, and the ordinary way must take over.
+        let proc_file = PathBuf::from("/proc/self/status");
+        if proc_file.exists() {
+            items.push((proc_file, base.join("status.txt")));
+        }
+        let (errs, cancelled, _) = run_answering(JobSpec::Transfer { mv: false, items, policy: ConflictPolicy::Ask }, |_| Reply::Skip);
+        assert!(errs.is_empty() && !cancelled, "{errs:?}");
+        assert!(fs::read(base.join("big copy.bin")).unwrap() == big);
+        if base.join("status.txt").exists() {
+            assert!(fs::read_to_string(base.join("status.txt")).unwrap().contains("Name:"), "not cut short");
+        }
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// Moving a folder into one that's there, on the same drive: each item is
+    /// renamed into place (not copied), and clashes are still asked about.
+    #[cfg(unix)]
+    #[test]
+    fn merging_move_renames_instead_of_copying() {
+        use std::os::unix::fs::MetadataExt;
+        let base = clash("merge-move");
+        fs::create_dir_all(base.join("src/sub/deeper")).unwrap();
+        fs::write(base.join("src/sub/deeper/d.txt"), "deep").unwrap();
+        fs::write(base.join("src/only-here.txt"), "mine").unwrap();
+        let ino = |p: PathBuf| fs::metadata(p).unwrap().ino();
+        let (only, deep, c) = (ino(base.join("src/only-here.txt")), ino(base.join("src/sub/deeper/d.txt")), ino(base.join("src/c.txt")));
+        let spec = JobSpec::Transfer { mv: true, items: vec![(base.join("src"), base.join("dst/src"))], policy: ConflictPolicy::Ask };
+        let d = base.join("dst/src");
+        let (errs, cancelled, asked) = run_answering(spec, |q| match q.target.file_name().unwrap().to_str().unwrap() {
+            "a.txt" => Reply::Skip,
+            _ => Reply::Overwrite,
+        });
+        assert!(errs.is_empty() && !cancelled, "{errs:?}");
+        let mut asked = asked;
+        asked.sort();
+        assert_eq!(asked, ["a.txt", "b.txt", "c.txt"], "clashes still asked about");
+        // The same files, moved: renamed, not copied.
+        assert_eq!((ino(d.join("only-here.txt")), ino(d.join("sub/deeper/d.txt")), ino(d.join("c.txt"))), (only, deep, c));
+        assert_eq!((read(d.join("a.txt")), read(d.join("b.txt"))), ("old".into(), "new".into()));
+        // What was skipped stays where it was, and so does its folder.
+        assert_eq!(read(base.join("src/a.txt")), "new");
+        assert!(!base.join("src/b.txt").exists() && !base.join("src/sub").exists());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn asks_about_each_file_inside_merged_folders() {
         let base = clash("ask-each");
         let spec = JobSpec::Transfer { mv: false, items: vec![(base.join("src"), base.join("dst/src"))], policy: ConflictPolicy::Ask };
@@ -1170,5 +1288,23 @@ mod tests {
         fs::write(base.join("r.txt"), b"").unwrap();
         assert_eq!(unique_copy_name(&base.join("r.txt")), base.join("r copy.txt"));
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_new_link_never_replaces_anything() {
+        let dir = fresh("links");
+        let target = dir.join("music");
+        fs::create_dir(&target).unwrap();
+        fs::write(dir.join("taken"), b"keep me").unwrap();
+        std::os::unix::fs::symlink(dir.join("nowhere"), dir.join("broken")).unwrap();
+        // A file and a broken link already have these names: both stay as they were.
+        assert!(make_link(&target, &dir.join("taken")).is_err());
+        assert_eq!(fs::read(dir.join("taken")).unwrap(), b"keep me");
+        assert!(make_link(&target, &dir.join("broken")).is_err());
+        assert_eq!(fs::read_link(dir.join("broken")).unwrap(), dir.join("nowhere"));
+        // A free name gets the link.
+        make_link(&target, &dir.join("tunes")).unwrap();
+        assert_eq!(fs::read_link(dir.join("tunes")).unwrap(), target);
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

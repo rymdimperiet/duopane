@@ -15,6 +15,9 @@ const TYPING_PAUSE: Duration = Duration::from_millis(150);
 pub enum SearchOutcome {
     /// Show this file in its folder.
     Jump(PathBuf),
+    /// Show the file in its folder and open it in the viewer at this line (from 0),
+    /// with this text marked.
+    View(PathBuf, usize, String),
     /// Show all results in the pane.
     Feed(ResultSet),
     Close,
@@ -207,7 +210,9 @@ impl SearchDialog {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 let th = theme::c();
+                let text_search = self.search.as_ref().is_some_and(|s| s.hits.iter().any(|h| h.line.is_some()));
                 for (b, (label, key)) in BUTTONS.iter().enumerate() {
+                    let label = if b == 1 && text_search { "search-show-line" } else { label };
                     let on = |c| if self.button == Some(b) { theme::on_bar(c) } else { c };
                     let text = egui::RichText::new(format!("{}   ", crate::i18n::tr(label))).color(on(th.text));
                     let mut job = egui::text::LayoutJob::default();
@@ -251,7 +256,9 @@ impl SearchDialog {
                 if s.walking {
                     parts.push(tr!("search-looked-at", count = s.looked_at.load(std::sync::atomic::Ordering::Relaxed)));
                 }
-                if self.scopes[self.scope].everywhere {
+                if s.text_everywhere {
+                    parts = vec![tr!("search-text-not-everywhere")];
+                } else if self.scopes[self.scope].everywhere {
                     parts.push(match crate::search::index_age() {
                         Some(age) => tr!("search-from-index", age = ago(age)),
                         None => tr!("search-needs-plocate"),
@@ -275,11 +282,14 @@ impl SearchDialog {
         let s = self.search.as_ref()?;
         let font = FontId::proportional(ui.style().text_styles[&egui::TextStyle::Body].size);
         let small = egui::TextStyle::Small.resolve(ui.style());
-        let row_h = theme::row_height(font.size);
+        let line_h = theme::row_height(font.size);
+        // Text inside files: the line found goes under each name.
+        let two = s.hits.iter().any(|h| h.line.is_some());
+        let row_h = if two { line_h * 2.0 } else { line_h };
         let n = s.hits.len();
-        let mut area = egui::ScrollArea::vertical().max_height(row_h * 14.0).auto_shrink([false, true]);
+        let mut area = egui::ScrollArea::vertical().max_height(line_h * 14.0).auto_shrink([false, true]);
         if self.scroll_to_selected {
-            area = area.vertical_scroll_offset((self.selected as f32 * row_h - row_h * 6.0).max(0.0));
+            area = area.vertical_scroll_offset((self.selected as f32 * row_h - line_h * 6.0).max(0.0));
             self.scroll_to_selected = false;
         }
         let mut picked = None;
@@ -296,7 +306,7 @@ impl SearchDialog {
                 } else if r.hovered() {
                     p.rect_filled(rect, 0.0, th.text.gamma_multiply(0.05));
                 }
-                let y = rect.center().y;
+                let y = rect.top() + line_h / 2.0;
                 let name = h.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 let color = if h.is_dir {
                     th.folder
@@ -324,6 +334,37 @@ impl SearchDialog {
                 let right_r = p.text(pos2(rect.right() - 8.0, y), Align2::RIGHT_CENTER, right, small.clone(), dim);
                 let clip = egui::Rect::from_min_max(pos2(name_r.right() + 12.0, rect.top()), pos2(right_r.left() - 12.0, rect.bottom()));
                 p.with_clip_rect(clip).text(pos2(clip.left(), y), Align2::LEFT_CENTER, place, small.clone(), dim);
+                if let Some(l) = &h.line {
+                    // "42  the line", the match in full colour, the rest dimmed.
+                    let th_text = if on { theme::on_bar(th.text) } else { th.text };
+                    let mono = egui::TextStyle::Monospace.resolve(ui.style());
+                    let fmt = |color, underline: bool| egui::TextFormat {
+                        font_id: mono.clone(),
+                        color,
+                        underline: if underline { egui::Stroke::new(1.0, color) } else { egui::Stroke::NONE },
+                        ..Default::default()
+                    };
+                    let mut job = egui::text::LayoutJob::default();
+                    job.append(&format!("{:>5}  ", l.number), 0.0, fmt(dim, false));
+                    job.append(&l.text[..l.mark.start], 0.0, fmt(dim, false));
+                    job.append(&l.text[l.mark.clone()], 0.0, fmt(th_text, true));
+                    job.append(&l.text[l.mark.end..], 0.0, fmt(dim, false));
+                    job.wrap.max_rows = 1;
+                    job.wrap.max_width = rect.width() - 40.0;
+                    let galley = ui.fonts_mut(|f| f.layout_job(job));
+                    let y2 = rect.top() + line_h * 1.5 - galley.size().y / 2.0;
+                    p.galley(pos2(rect.left() + 24.0, y2), galley, th_text);
+                }
+                crate::a11y::row(&r, || {
+                    let mut t = format!("{name}, {}", crate::app::tilde(parent));
+                    if let Some(l) = &h.line {
+                        t += &format!(", {}: {}", l.number, l.text.trim());
+                    }
+                    t
+                }, None);
+                if on {
+                    crate::a11y::cursor(ui.ctx(), r.id, true);
+                }
                 if r.clicked() {
                     picked = Some(i);
                 }
@@ -359,7 +400,10 @@ impl SearchDialog {
 
     fn jump(&self) -> Option<SearchOutcome> {
         let h = self.search.as_ref()?.hits.get(self.selected)?;
-        Some(SearchOutcome::Jump(h.path.clone()))
+        Some(match &h.line {
+            Some(l) => SearchOutcome::View(h.path.clone(), l.number.saturating_sub(1) as usize, l.text[l.mark.clone()].to_string()),
+            None => SearchOutcome::Jump(h.path.clone()),
+        })
     }
 
     fn feed(&self) -> Option<SearchOutcome> {
@@ -447,6 +491,29 @@ mod tests {
         frame(&mut d, vec![key(Key::ArrowUp, Modifiers::NONE)]);
         assert_eq!((d.button, d.selected), (None, 1), "Up goes back to the results");
         assert!(matches!(frame(&mut d, vec![key(Key::Enter, Modifiers::NONE)]), Some(SearchOutcome::Jump(_))));
+
+        // Text inside files: Enter opens the viewer at the line it's on.
+        std::fs::write(base.join("Pictures/notes.txt"), "a\nb\nthe holiday budget\n").unwrap();
+        let mut d = SearchDialog::new(base.clone(), r#""Budget""#, false);
+        let t = Instant::now();
+        while d.search.as_ref().is_none_or(|s| s.walking) {
+            frame(&mut d, vec![]);
+            assert!(t.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        frame(&mut d, vec![]);
+        assert_eq!(d.search.as_ref().unwrap().hits.len(), 0, "a capital: case matters");
+        d.text = r#""budget""#.into();
+        d.restart();
+        while d.search.as_ref().is_none_or(|s| s.walking) {
+            frame(&mut d, vec![]);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        frame(&mut d, vec![]);
+        match frame(&mut d, vec![key(Key::Enter, Modifiers::NONE)]) {
+            Some(SearchOutcome::View(p, line, text)) => assert_eq!((p, line, text.as_str()), (base.join("Pictures/notes.txt"), 2, "budget")),
+            _ => panic!("Enter on a text match opens the viewer there"),
+        }
 
         let mut d = open();
         frame(&mut d, vec![key(Key::Tab, Modifiers::NONE)]);

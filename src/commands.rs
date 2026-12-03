@@ -103,7 +103,7 @@ pub fn builtin() -> Vec<Command> {
         cmd!("drag_out", [], |a, _| a.drag_out()),
         cmd!("open_terminal", ["F9"], |a, _| a.open_terminal()),
         cmd!("add_bookmark", ["Ctrl+B"], |a, _| a.add_bookmark()),
-        cmd!("remove_bookmark", [], |a, _| a.remove_bookmark()),
+        cmd!("remove_bookmark", ["Ctrl+Alt+B"], |a, _| a.remove_bookmark()),
         // The old commanders' drive menus. Some desktops take these keys (KDE's
         // launcher widget likes Alt+F1); free them there, or rebind these.
         cmd!("places_left", ["Alt+F1"], |a, ctx| a.open_places(ctx, 0)),
@@ -122,7 +122,7 @@ pub fn builtin() -> Vec<Command> {
         cmd!("then_sort_extension", ["Ctrl+Shift+4", "Ctrl+Shift+F4"], |a, _| a.then_sort_by(SortKey::Extension)),
         cmd!("then_sort_modified", ["Ctrl+Shift+5", "Ctrl+Shift+F5"], |a, _| a.then_sort_by(SortKey::Modified)),
         cmd!("then_sort_size", ["Ctrl+Shift+6", "Ctrl+Shift+F6"], |a, _| a.then_sort_by(SortKey::Size)),
-        cmd!("folder_size", ["Ctrl+Shift+S"], |a, _| a.calculate_size()),
+        cmd!("make_link", ["Ctrl+Shift+S"], |a, _| a.ask_link()),
         cmd!("cancel_job", [], |a, _| a.cancel_job()),
         cmd!("edit_settings", ["Ctrl+Comma"], |a, _| a.edit_settings()),
         cmd!("reload_settings", [], |a, ctx| a.reload_settings(ctx)),
@@ -130,6 +130,7 @@ pub fn builtin() -> Vec<Command> {
         cmd!("font_smaller", ["Ctrl+Minus"], |a, ctx| a.change_font(ctx, -1.0)),
         cmd!("appearance", ["F12"], |a, _| a.open_appearance()),
         cmd!("help", ["F1"], |a, _| a.show_help()),
+        cmd!("welcome", [], |a, _| a.modal = Some(crate::app::Modal::Welcome)),
         // Not Alt+F1: many desktops (KDE Plasma among them) open their launcher with it.
         cmd!("about", ["Shift+F1"], |a, _| a.modal = Some(crate::app::Modal::About)),
         cmd!("quit", ["F10"], |_, ctx| ctx.send_viewport_cmd(egui::ViewportCommand::Close)),
@@ -146,6 +147,15 @@ pub struct Shortcut {
 }
 
 impl Shortcut {
+    /// Ctrl, Shift, Alt and Super, which egui also reports as keys of their own
+    /// when pressed. They only ever go with another key.
+    pub fn is_modifier(key: Key) -> bool {
+        matches!(
+            key,
+            Key::ShiftLeft | Key::ShiftRight | Key::ControlLeft | Key::ControlRight | Key::AltLeft | Key::AltRight | Key::SuperLeft | Key::SuperRight
+        )
+    }
+
     pub fn from_event(key: Key, m: Modifiers) -> Self {
         Shortcut { key, ctrl: m.command || m.ctrl, shift: m.shift, alt: m.alt }
     }
@@ -153,8 +163,8 @@ impl Shortcut {
     pub fn parse(text: &str) -> Option<Self> {
         let mut s = Shortcut { key: Key::Escape, ctrl: false, shift: false, alt: false };
         let parts: Vec<&str> = text.split('+').map(str::trim).collect();
-        // "Ctrl++" means Ctrl and the plus key.
-        let (mods, key) = if text.ends_with("++") {
+        // "Ctrl++" means Ctrl and the plus key, "+" the plus key alone.
+        let (mods, key) = if text.ends_with("++") || text.trim() == "+" {
             (&parts[..parts.len().saturating_sub(2)], "Plus")
         } else {
             let (k, m) = parts.split_last()?;
@@ -230,6 +240,17 @@ impl Shortcut {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Keys set from the palette are written by their label, which must read back the same.
+    #[test]
+    fn every_key_label_reads_back() {
+        for &key in Key::ALL {
+            for (ctrl, shift, alt) in [(false, false, false), (true, false, false), (true, true, false), (false, false, true), (true, true, true)] {
+                let s = Shortcut { key, ctrl, shift, alt };
+                assert_eq!(Shortcut::parse(&s.label()), Some(s), "{}", s.label());
+            }
+        }
+    }
 
     #[test]
     fn parses_shortcuts() {

@@ -22,6 +22,8 @@ pub enum ListerAction {
     Close,
     Next,
     Prev,
+    /// A picture clicked in the strip: its place in `Strip::pictures`.
+    Show(usize),
 }
 
 enum Content {
@@ -43,6 +45,21 @@ struct PdfView {
     tex: Option<(usize, TextureHandle)>,
     pending: Option<(usize, Receiver<Result<ColorImage, String>>)>,
     error: Option<String>,
+    /// Ctrl+F: the words on the pages, read the first time something is looked for.
+    words: PdfWords,
+    /// What was found, for which text, and the one shown.
+    hits: Vec<crate::pdf_find::Hit>,
+    hits_for: String,
+    hit: Option<usize>,
+    /// Scroll the hit into view once its page is drawn.
+    show_hit: bool,
+}
+
+enum PdfWords {
+    NotRead,
+    Reading(Receiver<Option<Vec<crate::pdf_find::Page>>>),
+    Read(Vec<crate::pdf_find::Page>),
+    Unreadable,
 }
 
 struct MediaView {
@@ -72,6 +89,8 @@ pub struct Lister {
     dark: bool,
     content: Content,
     find: Option<Find>,
+    /// From Find files: mark this text from this line once the file is loaded.
+    found: Option<(usize, String)>,
     /// Pictures/PDF: None = fit to window, otherwise a scale factor.
     zoom: Option<f32>,
     /// Text: scroll here on the next frame.
@@ -84,6 +103,10 @@ pub struct Lister {
     /// Pictures/PDF: where the view is scrolled to, for the arrow keys.
     scroll: Scroll,
     plugins: Vec<crate::settings::ListerPlugin>,
+    /// Pictures: the others in the folder, along the top.
+    pub strip: Option<crate::thumbs::Strip>,
+    /// Whether the strip shows (T).
+    pub show_strip: bool,
 }
 
 /// The scroll position of a zoomed picture or a PDF page, as drawn last frame,
@@ -157,6 +180,7 @@ impl Lister {
             dark,
             content: Content::Loading(rx),
             find: None,
+            found: None,
             zoom: None,
             want_offset: Some(0.0),
             offset: 0.0,
@@ -165,11 +189,16 @@ impl Lister {
             fit: 1.0,
             scroll: Scroll::default(),
             plugins,
+            strip: None,
+            show_strip: true,
         }
     }
 
     fn reopen(&mut self, mode: Mode) {
+        let (strip, show) = (self.strip.take(), self.show_strip);
         *self = Lister::open(&self.path.clone(), mode, self.wrap, self.plugins.clone());
+        self.strip = strip;
+        self.show_strip = show;
     }
 
     /// Draws the lister; returns what the app should do next.
@@ -185,6 +214,18 @@ impl Lister {
         if action != ListerAction::None {
             return action;
         }
+        if let Content::Pdf(pdf) = &mut self.content {
+            if let PdfWords::Reading(rx) = &pdf.words {
+                match rx.try_recv() {
+                    Ok(words) => {
+                        pdf.words = words.map_or(PdfWords::Unreadable, PdfWords::Read);
+                        self.pdf_find_next();
+                    }
+                    Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(50)),
+                    Err(mpsc::TryRecvError::Disconnected) => pdf.words = PdfWords::Unreadable,
+                }
+            }
+        }
         let th = theme::c();
         let mut action = ListerAction::None;
 
@@ -199,7 +240,7 @@ impl Lister {
                         if ui.button(tr!("lister-open-in-app")).on_hover_text(tr!("lister-open-in-app-tip")).clicked() {
                             let _ = open::that_detached(&self.path);
                         }
-                        if matches!(self.content, Content::Text(_)) && ui.button(format!("{}  Ctrl+F", tr!("lister-find"))).clicked() {
+                        if matches!(self.content, Content::Text(_) | Content::Pdf(_) | Content::Markdown { .. }) && ui.button(format!("{}  Ctrl+F", tr!("lister-find"))).clicked() {
                             self.open_find();
                         }
                         if matches!(self.content, Content::Text(_)) {
@@ -242,6 +283,18 @@ impl Lister {
                     });
                 });
             });
+
+        if let Some(strip) = self.strip.as_mut().filter(|s| self.show_strip && s.pictures.len() > 1) {
+            egui::Panel::top("lister_strip")
+                .frame(egui::Frame::default().fill(th.bg).inner_margin(egui::Margin::symmetric(10, 6)))
+                .show(root, |ui| {
+                    if let Some(i) = strip.ui(ui) {
+                        if i != strip.current {
+                            action = ListerAction::Show(i);
+                        }
+                    }
+                });
+        }
 
         egui::Panel::bottom("lister_bottom")
             .frame(egui::Frame::default().fill(th.bg).inner_margin(egui::Margin::symmetric(10, 4)))
@@ -344,7 +397,18 @@ impl Lister {
                 Loaded::Image(img, orig) => {
                     Content::Image { tex: ctx.load_texture("lister-image", img, TextureOptions::LINEAR), orig }
                 }
-                Loaded::Pdf { pages } => Content::Pdf(PdfView { pages, page: 1, tex: None, pending: None, error: None }),
+                Loaded::Pdf { pages } => Content::Pdf(PdfView {
+                    pages,
+                    page: 1,
+                    tex: None,
+                    pending: None,
+                    error: None,
+                    words: PdfWords::NotRead,
+                    hits: Vec::new(),
+                    hits_for: String::new(),
+                    hit: None,
+                    show_hit: false,
+                }),
                 Loaded::Media { video } => {
                     let player = Player::new(&self.path, video, volume);
                     if !player.usable() {
@@ -369,6 +433,10 @@ impl Lister {
                 }
             };
             self.want_offset = Some(0.0);
+            if let Some((line, text)) = self.found.take() {
+                self.find = Some(Find { query: text, hit: None, message: String::new(), focus: false });
+                self.find_from((line, 0));
+            }
         }
     }
 
@@ -401,7 +469,7 @@ impl Lister {
             return ListerAction::Close;
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
-            if matches!(self.content, Content::Text(_)) {
+            if matches!(self.content, Content::Text(_) | Content::Pdf(_) | Content::Markdown { .. }) {
                 self.open_find();
             }
             return ListerAction::None;
@@ -434,6 +502,9 @@ impl Lister {
         if pressed(Key::W) {
             self.wrap = !self.wrap;
             self.wrap_rows = None;
+        }
+        if pressed(Key::T) && self.strip.is_some() {
+            self.show_strip = !self.show_strip;
         }
         let zoomable = matches!(self.content, Content::Image { .. } | Content::Pdf(_));
         if zoomable {
@@ -566,16 +637,96 @@ impl Lister {
         ListerAction::None
     }
 
+    /// Opens with `text` found and marked, starting at `line` (from 0).
+    pub fn show_found(&mut self, line: usize, text: String) {
+        self.found = Some((line, text));
+    }
+
     fn find_next(&mut self) {
+        if matches!(self.content, Content::Pdf(_)) {
+            return self.pdf_find_next();
+        }
+        if matches!(self.content, Content::Markdown { .. }) {
+            return self.markdown_find_next();
+        }
+        let start = match self.find.as_ref().and_then(|f| f.hit) {
+            Some((l, c)) => (l, c + 1),
+            None => (0, 0),
+        };
+        self.find_from(start);
+    }
+
+    /// Markdown and web pages: egui_commonmark finds and marks the text in what
+    /// it shows (not in links or markup), and scrolls to it.
+    fn markdown_find_next(&mut self) {
+        let (Some(f), Content::Markdown { text, cache, .. }) = (&mut self.find, &mut self.content) else { return };
+        let id = markdown_id();
+        if *cache.search_query_mut(&id) != f.query {
+            // A new text: the nearest match from where the page is scrolled to.
+            *cache.search_query_mut(&id) = f.query.clone();
+            cache.update_search_matches(&id, text);
+        } else {
+            cache.go_to_match(&id, 1);
+        }
+        cache.search_cache_mut(&id).scroll_to_active_search_match();
+        let count = cache.search_ranges(&id).len();
+        f.message = match cache.active_match(&id) {
+            Some(n) if count > 0 => tr!("lister-hit", n = n + 1, count = count),
+            _ => tr!("lister-not-found"),
+        };
+    }
+
+    /// The next place in the PDF with the text looked for, from the page shown.
+    fn pdf_find_next(&mut self) {
+        let (Some(f), Content::Pdf(pdf)) = (&mut self.find, &mut self.content) else { return };
+        let q = f.query.trim().to_lowercase();
+        if q.is_empty() {
+            return;
+        }
+        let pages = match &pdf.words {
+            PdfWords::Read(p) => p,
+            PdfWords::Reading(_) => return,
+            PdfWords::Unreadable => {
+                f.message = tr!("lister-not-found");
+                return;
+            }
+            PdfWords::NotRead => {
+                // Read in the background; `ui` comes back here once it's done.
+                let (tx, rx) = mpsc::channel();
+                let p = self.path.clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send(crate::pdf_find::read(&p));
+                });
+                pdf.words = PdfWords::Reading(rx);
+                f.message = tr!("lister-searching");
+                return;
+            }
+        };
+        if pdf.hits_for != q {
+            pdf.hits = crate::pdf_find::find(pages, &q);
+            pdf.hits_for = q;
+            pdf.hit = None;
+        }
+        if pdf.hits.is_empty() {
+            f.message = tr!("lister-not-found");
+            return;
+        }
+        let next = match pdf.hit {
+            Some(i) => (i + 1) % pdf.hits.len(),
+            None => pdf.hits.iter().position(|h| h.0 >= pdf.page).unwrap_or(0),
+        };
+        pdf.hit = Some(next);
+        pdf.page = pdf.hits[next].0;
+        pdf.show_hit = true;
+        f.message = tr!("lister-pdf-hit", n = next + 1, count = pdf.hits.len(), page = pdf.page);
+    }
+
+    fn find_from(&mut self, (start_line, start_col): (usize, usize)) {
         let (Some(f), Content::Text(doc)) = (&mut self.find, &self.content) else { return };
         let q = f.query.to_lowercase();
         if q.is_empty() {
             return;
         }
-        let (start_line, start_col) = match f.hit {
-            Some((l, c)) => (l, c + 1),
-            None => (0, 0),
-        };
         let n = doc.lines.len();
         for k in 0..=n {
             let l = (start_line + k) % n.max(1);
@@ -618,7 +769,9 @@ impl Lister {
         if let Some(o) = self.want_offset.take() {
             area = area.vertical_scroll_offset(o);
         }
+        let scrolled_by_keys = self.want_offset.is_some();
         let Content::Markdown { text, cache, base, .. } = &mut self.content else { return };
+        let id = markdown_id();
         let out = area.show(ui, |ui| {
             let w = ui.available_width();
             let col = w.min(900.0);
@@ -630,11 +783,15 @@ impl Lister {
                     egui_commonmark::CommonMarkViewer::new()
                         .default_implicit_uri_scheme(base.as_str())
                         .max_image_width(Some((col - 40.0) as usize))
-                        .show(ui, cache, text);
+                        .search_match_color(theme::c().selected.gamma_multiply(0.35))
+                        .search_active_match_color(theme::c().accent.gamma_multiply(0.6))
+                        .show_with_id(id, ui, cache, text);
                     ui.add_space(32.0);
                 });
             });
         });
+        let wheel = ui.input(|i| i.smooth_scroll_delta != Vec2::ZERO);
+        cache.sync_active_match(&id, wheel || scrolled_by_keys);
         self.offset = out.state.clamped_offset().y;
         self.view_h = out.inner_rect.height();
     }
@@ -862,11 +1019,46 @@ fn pdf_ui(ui: &mut egui::Ui, ctx: &egui::Context, pdf: &mut PdfView, path: &Path
     *fit = avail / size.x;
     let scale = zoom.unwrap_or(*fit);
     // A move asked for while the next page is still rendering waits for that page.
+    // The words found on this page, in page points.
+    let page_size = match &pdf.words {
+        PdfWords::Read(p) => p.get(pdf.page - 1).map(|p| p.size),
+        _ => None,
+    };
+    let current = pdf.hit;
+    let marks: Vec<(Rect, bool)> = pdf
+        .hits
+        .iter()
+        .enumerate()
+        .filter(|(_, h)| h.0 == pdf.page)
+        .flat_map(|(i, h)| h.1.iter().map(move |r| (*r, Some(i) == current)))
+        .collect();
+    if have_page && std::mem::take(&mut pdf.show_hit) {
+        if let (Some(ps), Some(h)) = (page_size, current.and_then(|i| pdf.hits.get(i))) {
+            if let Some(r) = h.1.first() {
+                let y = r.top() / ps.y * size.y * scale;
+                let x = r.left() / ps.x * size.x * scale;
+                scroll.want = Some(vec2((x - scroll.view.x / 3.0).max(0.0), (y - scroll.view.y / 3.0).max(0.0)));
+            }
+        }
+    }
     scroll.show(egui::ScrollArea::both().auto_shrink([false, false]), ui, have_page, |ui| {
         let want = size * scale;
         let (outer, _) = ui.allocate_exact_size(vec2(want.x.max(ui.available_width()), want.y + 24.0), Sense::hover());
         let rect = Rect::from_min_size(pos2(outer.center().x - want.x / 2.0, outer.top() + 12.0), want);
         ui.painter().image(tex.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        if let (Some(ps), true) = (page_size, have_page) {
+            let to_screen = |r: &Rect| {
+                let f = vec2(want.x / ps.x, want.y / ps.y);
+                Rect::from_min_max(rect.min + r.min.to_vec2() * f, rect.min + r.max.to_vec2() * f).expand(2.0)
+            };
+            for (r, current) in &marks {
+                let c = if *current { th.accent } else { th.selected };
+                ui.painter().rect_filled(to_screen(r), 2.0, c.gamma_multiply(0.35));
+                if *current {
+                    ui.painter().rect_stroke(to_screen(r), 2.0, egui::Stroke::new(2.0_f32, c), egui::StrokeKind::Outside);
+                }
+            }
+        }
     });
 }
 
@@ -967,6 +1159,11 @@ fn media_ui(ui: &mut egui::Ui, ctx: &egui::Context, m: &mut MediaView, volume: f
     new_volume
 }
 
+/// The Markdown viewer's place in egui_commonmark's cache (its search lives there).
+fn markdown_id() -> egui::Id {
+    egui::Id::unique("lister_markdown")
+}
+
 #[cfg(test)]
 mod scroll_tests {
     use super::*;
@@ -1001,6 +1198,107 @@ mod scroll_tests {
 
     /// ↓ at the bottom of a PDF page goes on to the top of the next; ↑ at the top
     /// goes back to the bottom of the previous one.
+    /// Ctrl+F in Markdown finds the text as shown, not in links.
+    #[test]
+    fn finds_text_in_markdown() {
+        let dir = std::env::temp_dir().join(format!("duopane-mdfind-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("notes.md");
+        let mut md = String::from("# Budget\n\nSee [the plan](budget.html).\n\n");
+        for i in 0..80 {
+            md += &format!("Line {i}.\n\n");
+        }
+        md += "The budget is due.\n";
+        std::fs::write(&path, md).unwrap();
+        let ctx = egui::Context::default();
+        let mut l = Lister::open(&path, Mode::Auto, false, Vec::new());
+        let mut vol = 1.0;
+        let mut frame = |l: &mut Lister| {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 700.0))), ..Default::default() };
+            ctx.run_ui(input, |root| {
+                l.ui(root, &mut vol);
+            }).drop_without_applying_deltas();
+        };
+        let t = std::time::Instant::now();
+        while !matches!(l.content, Content::Markdown { .. }) {
+            frame(&mut l);
+            assert!(t.elapsed() < Duration::from_secs(10), "never loaded");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        frame(&mut l);
+        l.open_find();
+        l.find.as_mut().unwrap().query = "budget".into();
+        l.find_next();
+        assert_eq!(l.find.as_ref().unwrap().message, tr!("lister-hit", n = 1, count = 2), "the heading and the last line, not the link");
+        for _ in 0..5 {
+            frame(&mut l);
+        }
+        l.find_next();
+        assert_eq!(l.find.as_ref().unwrap().message, tr!("lister-hit", n = 2, count = 2));
+        for _ in 0..40 {
+            frame(&mut l);
+        }
+        assert!(l.offset > 100.0, "scrolled down to the last line: {}", l.offset);
+        l.find.as_mut().unwrap().query = "nowhere".into();
+        l.find_next();
+        assert_eq!(l.find.as_ref().unwrap().message, tr!("lister-not-found"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Ctrl+F in a PDF goes to the page with the text and marks it there.
+    #[test]
+    fn finds_text_in_a_pdf() {
+        if !lister_load::have("pdftoppm") || !lister_load::have("pdftotext") {
+            return eprintln!("skipped: needs poppler");
+        }
+        let dir = std::env::temp_dir().join(format!("duopane-pdffind-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("minutes.pdf");
+        std::fs::write(&path, crate::pdf_find::tests::test_pdf(&["Opening remarks", "The harbour budget", "Any other business", "Harbour BUDGET again"])).unwrap();
+        let ctx = egui::Context::default();
+        let mut l = Lister::open(&path, Mode::Auto, false, Vec::new());
+        let mut vol = 1.0;
+        let mut frame = |l: &mut Lister, events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 700.0))), events, ..Default::default() };
+            ctx.run_ui(input, |root| {
+                l.ui(root, &mut vol);
+            }).drop_without_applying_deltas();
+        };
+        let t = std::time::Instant::now();
+        while !matches!(l.content, Content::Pdf(_)) {
+            frame(&mut l, vec![]);
+            assert!(t.elapsed() < Duration::from_secs(10), "never loaded");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let ctrl_f = egui::Event::Key { key: Key::F, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND };
+        frame(&mut l, vec![ctrl_f]);
+        assert!(l.find.is_some(), "Ctrl+F opens the find bar on a PDF");
+        l.find.as_mut().unwrap().query = "harbour budget".into();
+        l.find_next();
+        let state = |l: &Lister| match &l.content {
+            Content::Pdf(p) => (p.page, p.hit, p.hits.len()),
+            _ => panic!(),
+        };
+        let t = std::time::Instant::now();
+        while state(&l).1.is_none() {
+            frame(&mut l, vec![]);
+            assert!(t.elapsed() < Duration::from_secs(10), "never found");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(state(&l), (2, Some(0), 2));
+        assert_eq!(l.find.as_ref().unwrap().message, tr!("lister-pdf-hit", n = 1, count = 2, page = 2));
+        l.find_next();
+        assert_eq!(state(&l), (4, Some(1), 2), "any case, on to page 4");
+        l.find_next();
+        assert_eq!(state(&l).0, 2, "and round again");
+        l.find.as_mut().unwrap().query = "nothing like it".into();
+        l.find_next();
+        assert_eq!(l.find.as_ref().unwrap().message, tr!("lister-not-found"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn pdf_reads_straight_through() {
         if !lister_load::have("pdftoppm") || !lister_load::have("magick") {
@@ -1060,6 +1358,40 @@ mod scroll_tests {
         frame(&mut l, Some(Key::ArrowUp));
         settle(&mut l, &mut frame, 1);
         assert!(l.scroll.at_bottom(), "back on page 1 at its bottom: {:?} of {:?}", l.scroll.offset, l.scroll.max);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// From Find files: the viewer opens with the text marked on the line it was
+    /// found on, even when it also appears earlier in the file.
+    #[test]
+    fn opens_at_the_found_line() {
+        let dir = std::env::temp_dir().join(format!("duopane-found-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("log.txt");
+        let text: Vec<String> = (0..300).map(|i| if i == 10 || i == 199 { format!("line {i}: the Needle") } else { format!("line {i}") }).collect();
+        std::fs::write(&file, text.join("\n")).unwrap();
+        let ctx = egui::Context::default();
+        let mut l = Lister::open(&file, Mode::Text, false, Vec::new());
+        l.show_found(199, "Needle".into());
+        let mut vol = 1.0;
+        let t = std::time::Instant::now();
+        while !matches!(l.content, Content::Text(_)) {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 700.0))), ..Default::default() };
+            ctx.run_ui(input, |root| {
+                l.ui(root, &mut vol);
+            }).drop_without_applying_deltas();
+            assert!(t.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let f = l.find.as_ref().expect("the find bar is open with the text");
+        assert_eq!((f.query.as_str(), f.hit), ("Needle", Some((199, 14))));
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 700.0))), ..Default::default() };
+        ctx.run_ui(input, |root| {
+            l.ui(root, &mut vol);
+        })
+        .drop_without_applying_deltas();
+        assert!(l.offset > 1000.0, "scrolled down to line 200: {}", l.offset);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

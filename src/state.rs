@@ -48,7 +48,8 @@ pub struct State {
     pub folders: BTreeMap<String, Visits>,
     /// Masks used with "Select by mask" (numpad +), most recent first.
     pub masks: Vec<String>,
-    /// SFTP servers connected to from the drive menu, most recent first.
+    /// SFTP servers and Windows shares connected to from the drive menu, most
+    /// recent first.
     pub sftp: Vec<String>,
 }
 

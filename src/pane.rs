@@ -6,6 +6,7 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -109,6 +110,44 @@ pub struct Pane {
     /// Set while showing search results instead of a folder ("feed to listbox").
     /// `path` is then the folder that was searched.
     pub results: Option<Arc<ResultSet>>,
+    /// What the selected folders hold, counted in the background for the footer.
+    folder_sizes: FolderSizes,
+}
+
+/// Sizes of folders (everything inside them), counted on other threads.
+struct FolderSizes {
+    known: HashMap<PathBuf, u64>,
+    counting: HashSet<PathBuf>,
+    tx: mpsc::Sender<(PathBuf, u64)>,
+    rx: mpsc::Receiver<(PathBuf, u64)>,
+    /// Set when the pane shows other contents: the counts under way stop.
+    stop: Arc<AtomicBool>,
+}
+
+impl Default for FolderSizes {
+    fn default() -> Self {
+        let (tx, rx) = mpsc::channel();
+        FolderSizes { known: HashMap::new(), counting: HashSet::new(), tx, rx, stop: Arc::new(AtomicBool::new(false)) }
+    }
+}
+
+impl Drop for FolderSizes {
+    fn drop(&mut self) {
+        self.stop.store(true, AtomicOrdering::Relaxed);
+    }
+}
+
+/// Like `fs_ops::tree_size`, but gives up once `stop` is set.
+fn count_size(p: &Path, stop: &AtomicBool) -> u64 {
+    if stop.load(AtomicOrdering::Relaxed) {
+        return 0;
+    }
+    match fs::symlink_metadata(p) {
+        Ok(m) if m.is_dir() => fs::read_dir(p).map(|rd| rd.flatten().map(|e| count_size(&e.path(), stop)).sum()).unwrap_or(0),
+        Ok(m) if m.file_type().is_symlink() => 0,
+        Ok(m) => m.len(),
+        Err(_) => 0,
+    }
 }
 
 /// Search results shown in a pane like a folder.
@@ -173,6 +212,7 @@ impl Pane {
             want_cursor: None,
             load_wait: LOAD_WAIT,
             probe: None,
+            folder_sizes: FolderSizes::default(),
             results: None,
         };
         let fallbacks = [
@@ -295,6 +335,8 @@ impl Pane {
             }
         }
         self.error = None;
+        // Sizes counted before may be out of date now.
+        self.folder_sizes = FolderSizes::default();
         self.apply_view();
         let moved = match then {
             After::Navigate { old } => {
@@ -754,12 +796,59 @@ impl Pane {
     }
 
     /// (folders, files, selected count, selected bytes)
-    pub fn summary(&self) -> (usize, usize, usize, u64) {
+    /// Folders, files, how many are selected and their size together. The last
+    /// is true while selected folders are still being counted (see `count_folders`).
+    pub fn summary(&self) -> (usize, usize, usize, u64, bool) {
         let dirs = self.entries.iter().filter(|e| e.is_dir && !e.is_up()).count();
         let files = self.entries.iter().filter(|e| !e.is_dir).count();
         let sel: Vec<&Entry> = self.entries.iter().filter(|e| self.selected.contains(&e.name)).collect();
-        let bytes = sel.iter().map(|e| e.size).sum();
-        (dirs, files, sel.len(), bytes)
+        let known = &self.folder_sizes.known;
+        let bytes = sel.iter().map(|e| if e.is_dir { known.get(&e.path).copied().unwrap_or(0) } else { e.size }).sum();
+        let counting = sel.iter().any(|e| e.is_dir && !known.contains_key(&e.path));
+        (dirs, files, sel.len(), bytes, counting)
+    }
+
+    /// Picks up folder sizes counted so far, and starts counting selected
+    /// folders that aren't yet. Called each frame the footer is drawn.
+    pub fn count_folders(&mut self) {
+        let fs_ = &mut self.folder_sizes;
+        while let Ok((p, n)) = fs_.rx.try_recv() {
+            fs_.counting.remove(&p);
+            fs_.known.insert(p, n);
+        }
+        let new: Vec<PathBuf> = self
+            .entries
+            .iter()
+            .filter(|e| e.is_dir && !e.is_up() && self.selected.contains(&e.name))
+            .map(|e| e.path.clone())
+            .filter(|p| !fs_.known.contains_key(p) && !fs_.counting.contains(p))
+            .collect();
+        if new.is_empty() {
+            return;
+        }
+        if self.archive.is_some() {
+            // The archive's index already knows.
+            for p in new {
+                let n = self.archive_size(&p);
+                self.folder_sizes.known.insert(p, n);
+            }
+            return;
+        }
+        fs_.counting.extend(new.iter().cloned());
+        let (tx, stop) = (fs_.tx.clone(), fs_.stop.clone());
+        std::thread::spawn(move || {
+            for p in new {
+                let n = count_size(&p, &stop);
+                if stop.load(AtomicOrdering::Relaxed) || tx.send((p, n)).is_err() {
+                    return;
+                }
+            }
+        });
+    }
+
+    /// Whether folder sizes are being counted (to keep the window updating).
+    pub fn counting_folders(&self) -> bool {
+        !self.folder_sizes.counting.is_empty()
     }
 }
 
@@ -1428,6 +1517,34 @@ mod tests {
         p.apply_view();
         assert_eq!(p.entries[0].name, "..", ".. stays on top whatever the sort");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn selected_folders_count_in_the_footer() {
+        let dir = std::env::temp_dir().join(format!("duopane-sizes-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("music/old")).unwrap();
+        fs::write(dir.join("music/a.flac"), [0u8; 300]).unwrap();
+        fs::write(dir.join("music/old/b.flac"), [0u8; 200]).unwrap();
+        fs::write(dir.join("notes.txt"), [0u8; 5]).unwrap();
+        let mut p = Pane::new(&dir, false, true, SortKey::Name, true);
+        p.select_all();
+        p.count_folders();
+        let t = std::time::Instant::now();
+        while p.counting_folders() {
+            assert!(t.elapsed() < Duration::from_secs(5), "never finished counting");
+            std::thread::sleep(Duration::from_millis(2));
+            p.count_folders();
+        }
+        assert_eq!(p.summary(), (1, 1, 2, 505, false), "the folder's 500 bytes and the file's 5");
+        // Read again (as after a copy into it), it's counted afresh.
+        fs::write(dir.join("music/c.flac"), [0u8; 100]).unwrap();
+        p.reload();
+        if p.is_loading() {
+            let _ = settle(&mut p);
+        }
+        assert!(p.summary().4, "counting again");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

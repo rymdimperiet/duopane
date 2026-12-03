@@ -158,6 +158,12 @@ conflict-folder = Mapp
 conflict-bytes = { $bytes } byte
 unknown-date = okänt datum
 palette-apps = Skriv för att hitta ett program…
+palette-f2-hint = F2: byt tangent för kommandot som är valt
+palette-press-key = Tryck den nya tangenten…
+palette-capture-hint = Tryck den nya tangenten. Del: ingen tangent. Backsteg: standard. Esc: låt den vara.
+keys-now = { $command }: { $keys }
+keys-none = ingen tangent
+key-taken-from = { $key } togs från "{ $command }"
 palette-commands = Skriv för att hitta ett kommando…
 palette-go-to = Mappnamn eller sökväg (Tab fyller i)
 palette-no-matches = Inga träffar
@@ -169,6 +175,21 @@ kind-archives = Arkiv
 kind-code = Kod
 kind-programs = Program
 kind-temporary = Tillfälliga
+welcome-title = Välkommen till Duopane
+welcome-intro = En filhanterare med två fönster där tangentbordet gör det mesta. Tangenter att börja med:
+welcome-panes = Skifta mellan panelerna
+welcome-open = Öppna en mapp eller fil, gå upp en mapp
+welcome-select = Markera filer (eller klicka med Ctrl eller Skift)
+welcome-copy = Kopiera, flytta till den andra panelen
+welcome-go-to = Gå till en mapp du har varit i, med några bokstäver ur namnet
+welcome-find = Hitta filer, och text inuti dem
+welcome-stack = Högen: samla filer härifrån och därifrån, och kopiera alla på en gång
+welcome-palette = Alla kommandon, efter namn
+welcome-help = Alla tangenter
+welcome-more = Skriv ett namn för att hoppa dit. Högerklicka för mer. Raden längst ner visar vad F-tangenterna gör, även med Ctrl, Skift eller Alt nedtryckt.
+welcome-again = För att se det här igen: Ctrl+Skift+P, skriv sedan Välkommen.
+welcome-start = Börja
+welcome-appearance = Färger och typsnitt…
 about-title = Om Duopane
 about-version = Version { $version }
 about-newer = Version { $version } har kommit
@@ -245,6 +266,15 @@ extract-to = Kopiera { $what } ut ur arkivet till:
 hint-folder = Mapp
 move-to = Flytta { $what } till:
 copy-to = Kopiera { $what } till:
+link-to = Skapa en länk till { $what } i:
+nothing-to-link = Inget att länka till
+no-links-in-archive = Länkar kan inte gå in i eller ut ur ett arkiv
+couldnt-link = Kunde inte skapa länken "{ $name }": { $error }
+links-made =
+    { $count ->
+        [one] Skapade en länk
+       *[other] Skapade { $count } länkar
+    }
 hint-folder-or-name = Mapp (eller ett nytt namn)
 into-archive = Kan inte kopiera in i ett arkiv än
 nothing-to-drag = Inget att dra här
@@ -264,7 +294,6 @@ delete-button = Radera
 trash-title = Flytta till papperskorgen
 trash-question = Flytta { $what } till papperskorgen?
 couldnt-open-terminal = Kunde inte öppna en terminal: { $error }
-calculating-size = Räknar ut storleken…
 help-move = Upp, Ned, PgUp, PgDn, Home, End: flytta (Shift markerar)
 help-select = Mellanslag, Insert: markera
 help-numpad = Numeriskt + - *: markera med mönster, avmarkera med mönster, invertera
@@ -303,11 +332,6 @@ couldnt-read-trash = Kunde inte läsa papperskorgen: { $error }
 restore-gone = { $path }: finns inte längre i papperskorgen
 restore-taken = { $path }: namnet är upptaget nu
 restore-unsupported = Kan inte återställa från papperskorgen på det här systemet än
-size-unpacked =
-    { $count ->
-        [one] 1 objekt
-       *[other] { $count } objekt
-    }: { $size } (uppackat)
 
 ## Jobb i bakgrunden: vad de gör, och vad de gjorde
 
@@ -385,11 +409,6 @@ job-with-problems =
 job-problems-title = Några objekt misslyckades
 clipboard-empty = Inga filer i urklipp
 quick-no-match = Inget namn passar "{ $text }"
-size-of =
-    { $count ->
-        [one] 1 objekt
-       *[other] { $count } objekt
-    }: { $size }
 
 ## Problem vid kopiering, flytt och radering (visas efter "namn: ")
 
@@ -430,6 +449,8 @@ cmd-compare = Jämför mappar
 cmd-select-type = Markera samma sort
 cmd-unselect-type = Avmarkera samma sort
 cmd-copy-in-place = Kopiera hit som…
+cmd-make-link = Skapa länk…
+cmd-welcome = Välkommen
 cmd-restore-trashed = Återställ från papperskorgen
 cmd-checksum = Kontrollsumma (SHA-256)
 cmd-properties = Egenskaper…
@@ -472,7 +493,6 @@ cmd-then-sort-name = Andra sortering: namn
 cmd-then-sort-extension = Andra sortering: typ
 cmd-then-sort-modified = Andra sortering: datum
 cmd-then-sort-size = Andra sortering: storlek
-cmd-folder-size = Räkna ut storlek
 cmd-cancel-job = Avbryt filåtgärden
 cmd-edit-settings = Redigera inställningsfilen
 cmd-reload-settings = Läs om inställningsfilen
@@ -524,6 +544,11 @@ quick-find = Sök: { $text }
 divider-tip =
     Dra för att flytta. Dubbelklick: tillbaka till mitten.
     Ctrl+dubbelklick: återställ kolumnerna också.
+# Read out by screen readers
+a11y-left-pane = Vänster panel, { $path }
+a11y-right-pane = Höger panel, { $path }
+a11y-up = Upp en nivå
+
 tip-modified = Ändrad { $date }
 tip-link = Länk till { $target }
 column-name = Namn
@@ -555,6 +580,7 @@ menu-open-with = Öppna med…
 menu-edit = Redigera
 menu-rename = Byt namn…
 menu-copy-in-place = Kopiera hit som…
+menu-make-link = Skapa länk…
 menu-copy = Kopiera till andra panelen…
 menu-move = Flytta till andra panelen…
 menu-clip-copy = Kopiera
@@ -564,7 +590,6 @@ menu-copy-path = Kopiera sökvägen
 menu-drag-out = Dra till ett annat program…
 menu-pack = Packa (komprimera)…
 menu-unpack = Packa upp…
-menu-folder-size = Räkna ut storleken
 menu-delete = Flytta till papperskorgen
 column-edge-tip =
     Dra för att ändra storlek. Dubbelklick: anpassa.
@@ -724,6 +749,16 @@ places-mounted-before = monterad tidigare
 places-from-ssh-config = från ~/.ssh/config
 places-connect-sftp = Anslut till SFTP…
 places-connect-sftp-detail = En server du når med ssh (kräver sshfs)
+places-connect-smb = Anslut till Windows-resurs…
+places-connect-smb-detail = En delad mapp på en Windows-dator eller en NAS
+places-smb = Windows-resurs
+smb-title = Anslut till Windows-resurs
+smb-hint = //server/resurs, eller //användare@server/resurs för att logga in som någon annan
+smb-bad-target = Skriv det som //server/resurs
+smb-missing = Kräver kio-fuse (KDE) eller gvfs-smb (GNOME m.fl.)
+smb-no-folder = ansluten, men hittade inte var gvfs lade den
+smb-wrong-password = användarnamnet eller lösenordet godtogs inte
+smb-password-hint = Lösenordet sparas inte. En annan användare: //användare@server/resurs.
 sftp-bad-port = "{ $text }" är inget portnummer
 sftp-bad-target = Skriv användare@värd:/mapp, eller bara värd
 places-here-both = båda
@@ -763,9 +798,9 @@ lister-text = Text
 lister-preview = Förhandsvisning
 lister-find-label = Sök:
 lister-keys-media = Mellanslag spela/pausa   ←/→ spola   ↑/↓ volym   N/P nästa/förra   Esc stäng
-lister-keys-pdf = ↑/↓ rulla   PgUp/PgDn sida   +/−/0 zooma   N/P nästa/förra   Esc stäng
-lister-keys-picture = +/−/0 zooma   Pilarna panorera   N/P nästa/förra   Esc stäng
-lister-keys-markdown = ↑/↓ rulla   2 källtext   3 hex   N/P nästa/förra   Esc stäng
+lister-keys-pdf = ↑/↓ rulla   PgUp/PgDn sida   +/−/0 zooma   Ctrl+F sök   N/P nästa/förra   Esc stäng
+lister-keys-picture = +/−/0 zooma   Pilarna panorera   N/P nästa/förra   T miniatyrer   Esc stäng
+lister-keys-markdown = ↑/↓ rulla   Ctrl+F sök   2 källtext   3 hex   N/P nästa/förra   Esc stäng
 lister-keys-text = Ctrl+F sök   W radbryt   1/2/3 förhandsvisning/text/hex   N/P nästa/förra   Esc stäng
 lister-loading = Läser in…
 lister-about-markdown =
@@ -790,6 +825,9 @@ lister-about-pdf = PDF, sida { $page } av { $pages }, { $size }
 lister-cant-play = Kan inte spela den här filen.
 lister-line = Rad { $line }
 lister-not-found = Hittades inte
+lister-hit = { $n } av { $count }
+lister-searching = Söker…
+lister-pdf-hit = { $n } av { $count }, sida { $page }
 lister-rendering = Ritar sidan…
 
 ## Att läsa in filer i visaren
@@ -813,6 +851,7 @@ lister-too-big-to-colour = för stor för att färgas
 lister-cant-show-picture = Kan inte visa bilden: { $error }
 lister-cant-read-picture = Kan inte läsa bilden: { $error }
 lister-text-from-pdf = Text hämtad ur PDF-filen
+lister-text-from-document = Text hämtad ur dokumentet
 lister-unknown-document = Okänd dokumenttyp
 
 ## Typsnittsvikter (Utseende)
@@ -844,10 +883,13 @@ search-show-all = Visa alla i panelen
 search-go-to = Gå dit
 search-everywhere = Överallt
 search-title = Sök filer
-search-hint = Ord att söka efter, t.ex. semester jpg
+search-hint = Ord i namnet, t.ex. semester jpg, eller "text" inuti filer
 search-help =
-    Alla ord måste finnas med, i valfri ordning. ↓ förbi sista träffen når knapparna.
+    Alla ord måste finnas i namnet eller sökvägen, i valfri ordning. ↓ förbi sista träffen når knapparna.
     Filter:  *.pdf  >10mb  <1kb  @today  @week  @month  @2025  @2025-11  @folders  @files
+    Inuti filer (även PDF och Office):  "exakt text"   -"utan detta"   /regex/   Skiftläget spelar roll bara med en versal.
+search-show-line = Visa raden
+search-text-not-everywhere = Text inuti filer söks inte överallt (Tab: den här mappen eller hemmappen)
 search-type = Skriv för att söka
 search-searching = Söker…
 search-nothing = Inget hittades
