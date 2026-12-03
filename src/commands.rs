@@ -63,8 +63,8 @@ pub fn builtin() -> Vec<Command> {
             a.dirty = true;
         }),
         cmd!("reset_layout", [], |a, _| {
-            a.settings.pane_split = 0.5;
-            a.settings.columns = Default::default();
+            a.state.pane_split = 0.5;
+            a.state.columns = Default::default();
             a.dirty = true;
         }),
         cmd!("filter", ["Ctrl+S"], |a, _| a.toggle_filter()),

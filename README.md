@@ -119,6 +119,9 @@ Everything else is in the file:
 - Colour keys are listed in `src/theme.rs`.
 - `"check_for_updates": false` stops the daily check for a new release on GitHub.
   Nothing is downloaded automatically.
+- What Duopane remembers by itself (open folders, sorting, pane sizes, the
+  stack, visited folders for Go to) is in `~/.local/state/duopane/state.json`.
+  Deleting it forgets all that and leaves your settings alone.
 
 **Languages.** All text is in [`lang/en.ftl`](lang/en.ftl) ([Fluent](https://projectfluent.org/fluent/guide/)).
 English and Swedish are built in. To change some wording, put those lines in

@@ -251,7 +251,7 @@ impl App {
             Modal::Places(m) => {
                 let r = self.panes_rect.unwrap_or(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0)));
                 // Just below the path bar, at each pane's left edge.
-                let second = crate::ui::pane_rects(r, self.settings.pane_split, self.settings.stacked_panes).2;
+                let second = crate::ui::pane_rects(r, self.state.pane_split, self.settings.stacked_panes).2;
                 let at = [r.min + vec2(8.0, 34.0), second.min + vec2(8.0, 34.0)];
                 if let Some(o) = m.ui(ctx, at) {
                     close = true;
@@ -730,7 +730,7 @@ impl App {
         match start {
             Some(crate::app::Confirmed::Job(spec)) => self.start_job(spec),
             Some(crate::app::Confirmed::ClearStack) => {
-                self.settings.stack.clear();
+                self.state.stack.clear();
                 self.dirty = true;
             }
             None => {}

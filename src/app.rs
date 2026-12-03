@@ -120,6 +120,12 @@ pub struct App {
     pub panes: [Pane; 2],
     pub active: usize,
     pub settings: Settings,
+    /// What Duopane remembers by itself: open folders, the stack, history (state.rs).
+    pub state: crate::state::State,
+    /// The settings and state files (see shared_file.rs).
+    pub(crate) files: (crate::shared_file::SharedFile, crate::shared_file::SharedFile),
+    /// Another window or an editor changed the settings: apply them next frame.
+    pub(crate) settings_merged: bool,
     pub(crate) commands: Vec<Command>,
     pub(crate) bindings: HashMap<Shortcut, CmdRef>,
     pub(crate) modal: Option<Modal>,
@@ -181,10 +187,18 @@ pub(crate) const QUICK_SEARCH_MS: u64 = 1500;
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, args: Vec<PathBuf>) -> Self {
-        let (mut settings, settings_error) = Settings::load();
-        if !settings.keep_stack {
-            settings.stack.clear();
+        let (settings, settings_error) = Settings::load();
+        let mut state = crate::state::State::load();
+        if let Some(dir) = crate::state::State::file().parent() {
+            fs_ops::start_journal(&dir.join("parts"));
         }
+        if !settings.keep_stack {
+            state.stack.clear();
+        }
+        let files = (
+            crate::shared_file::SharedFile::new(Settings::file(), &settings, &[], false),
+            crate::shared_file::SharedFile::new(crate::state::State::file(), &state, &["folders"], true),
+        );
         crate::i18n::set_language(&settings.language);
         crate::pane::set_collation(settings.sort_language);
         theme::apply(&cc.egui_ctx, &settings);
@@ -197,17 +211,17 @@ impl App {
         let left = args
             .first()
             .map(abs)
-            .or_else(|| settings.left_path.clone())
+            .or_else(|| state.left_path.clone())
             .or_else(|| std::env::current_dir().ok())
             .unwrap_or_else(|| home.clone());
-        let right = args.get(1).map(abs).or_else(|| settings.right_path.clone()).unwrap_or_else(|| home.clone());
+        let right = args.get(1).map(abs).or_else(|| state.right_path.clone()).unwrap_or_else(|| home.clone());
 
         let panes = [
-            Pane::new(&left, settings.show_hidden, settings.show_dotdot, settings.left_sort, settings.left_ascending),
-            Pane::new(&right, settings.show_hidden, settings.show_dotdot, settings.right_sort, settings.right_ascending),
+            Pane::new(&left, settings.show_hidden, settings.show_dotdot, state.left_sort, state.left_ascending),
+            Pane::new(&right, settings.show_hidden, settings.show_dotdot, state.right_sort, state.right_ascending),
         ];
         let mut panes = panes;
-        for (p, then) in panes.iter_mut().zip([settings.left_then, settings.right_then]) {
+        for (p, then) in panes.iter_mut().zip([state.left_then, state.right_then]) {
             if then.is_some_and(|(k, _)| k != p.sort) {
                 p.then = then;
                 p.apply_view();
@@ -217,6 +231,9 @@ impl App {
             panes,
             active: 0,
             settings,
+            state,
+            files,
+            settings_merged: false,
             commands: commands::builtin(),
             bindings: HashMap::new(),
             modal: None,
@@ -267,14 +284,14 @@ impl App {
         if !self.settings.check_for_updates {
             return;
         }
-        if let Some(v) = self.settings.newest_release.clone().filter(|v| update::is_newer(v, env!("CARGO_PKG_VERSION"))) {
+        if let Some(v) = self.state.newest_release.clone().filter(|v| update::is_newer(v, env!("CARGO_PKG_VERSION"))) {
             self.update = Some(update::Release { version: v, url: update::RELEASES.into() });
         }
         let now = chrono::Utc::now().timestamp();
-        let due = self.settings.last_update_check.is_none_or(|t| t > now || now - t >= update::EVERY.as_secs() as i64);
+        let due = self.state.last_update_check.is_none_or(|t| t > now || now - t >= update::EVERY.as_secs() as i64);
         if due {
             self.update_rx = Some(update::check(ctx.clone()));
-            self.settings.last_update_check = Some(now);
+            self.state.last_update_check = Some(now);
             self.dirty = true;
         }
     }
@@ -361,7 +378,8 @@ impl App {
             Ok(()) => {
                 if self.panes[idx].archive.is_none() {
                     let p = self.panes[idx].path.clone();
-                    self.settings.record_visit(&p);
+                    self.state.visit(&p, crate::state::now());
+                    self.dirty = true;
                 }
                 self.dirty = true;
             }
@@ -406,25 +424,45 @@ impl App {
     }
 
     pub(crate) fn store_pane_state(&mut self) {
-        self.settings.left_path = Some(self.panes[0].real_dir());
-        self.settings.right_path = Some(self.panes[1].real_dir());
-        self.settings.left_sort = self.panes[0].sort;
-        self.settings.left_ascending = self.panes[0].ascending;
-        self.settings.right_sort = self.panes[1].sort;
-        self.settings.right_ascending = self.panes[1].ascending;
-        self.settings.left_then = self.panes[0].then;
-        self.settings.right_then = self.panes[1].then;
+        self.state.left_path = Some(self.panes[0].real_dir());
+        self.state.right_path = Some(self.panes[1].real_dir());
+        self.state.left_sort = self.panes[0].sort;
+        self.state.left_ascending = self.panes[0].ascending;
+        self.state.right_sort = self.panes[1].sort;
+        self.state.right_ascending = self.panes[1].ascending;
+        self.state.left_then = self.panes[0].then;
+        self.state.right_then = self.panes[1].then;
     }
 
     fn save_if_dirty(&mut self) {
         if self.dirty && self.last_save.elapsed() > Duration::from_secs(2) {
-            self.store_pane_state();
-            if let Err(e) = self.settings.save() {
-                self.set_status(tr!("couldnt-save-settings", error = e.to_string()), true);
+            if let Err(e) = self.save_files() {
+                self.set_status(e, true);
             }
             self.dirty = false;
             self.last_save = Instant::now();
         }
+    }
+
+    /// Writes the settings and the state, each only if it has changed, keeping
+    /// what other windows changed meanwhile (see shared_file.rs).
+    pub(crate) fn save_files(&mut self) -> Result<(), String> {
+        self.store_pane_state();
+        let mut err = None;
+        match self.files.0.save(&self.settings) {
+            Ok(Some(merged)) => {
+                self.settings = merged;
+                self.settings_merged = true;
+            }
+            Ok(None) => {}
+            Err(e) => err = Some(tr!("settings-not-saved", error = e)),
+        }
+        match self.files.1.save(&self.state) {
+            Ok(Some(merged)) => self.state = merged,
+            Ok(None) => {}
+            Err(e) => err = err.or(Some(tr!("couldnt-save-settings", error = e))),
+        }
+        err.map_or(Ok(()), Err)
     }
 
     /// Finished copies, size calculations and folders changed on disk.
@@ -436,6 +474,8 @@ impl App {
                 let moved = std::mem::take(&mut job.moved);
                 let (sources, copied) = (std::mem::take(&mut job.sources), std::mem::take(&mut job.copied));
                 self.job = None;
+                // Its part files are all renamed or removed by now.
+                fs_ops::clear_journal();
                 self.stack_forget_moved(moved);
                 self.stack_put_down(&sources, &copied);
                 if cancelled {
@@ -493,7 +533,7 @@ impl App {
         }
         if let Some(found) = self.update_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.update_rx = None;
-            self.settings.newest_release = found.as_ref().map(|r| r.version.clone());
+            self.state.newest_release = found.as_ref().map(|r| r.version.clone());
             self.update = found;
             self.dirty = true;
         }
@@ -567,7 +607,7 @@ impl App {
                     skip_text = true;
                     let shortcut = Shortcut::from_event(key, modifiers);
                     let bound = self.bindings.get(&shortcut).copied();
-                    if let Some(a) = self.stack_view.key(&mut self.settings.stack, key, modifiers, self.active, self.settings.stacked_panes) {
+                    if let Some(a) = self.stack_view.key(&mut self.state.stack, key, modifiers, self.active, self.settings.stacked_panes) {
                         self.stack_action(a);
                     } else if let Some(cmd) = bound {
                         // What works on the stack's items, and the window-wide commands.
@@ -774,13 +814,18 @@ impl App {
     fn lister_frame(&mut self, root: &mut egui::Ui) {
         let ctx = &root.ctx().clone();
         let Some(l) = self.lister.as_mut() else { return };
-        let mut volume = self.settings.volume;
+        let mut volume = self.state.volume;
         let action = l.ui(root, &mut volume);
         let wrap = l.wrap;
-        if volume != self.settings.volume || wrap != self.settings.lister_wrap {
-            self.settings.volume = volume;
+        if volume != self.state.volume || wrap != self.settings.lister_wrap {
+            self.state.volume = volume;
             self.settings.lister_wrap = wrap;
             self.dirty = true;
+        }
+        if !matches!(action, crate::lister::ListerAction::None) {
+            // Pictures in Markdown and web pages stay in egui's cache until
+            // forgotten, which adds up over a long session.
+            root.ctx().forget_all_images();
         }
         match action {
             crate::lister::ListerAction::None => {}
@@ -920,6 +965,7 @@ impl eframe::App for App {
             self.lister_frame(root);
             self.update_title(ctx);
             self.save_if_dirty();
+            self.apply_merged_settings(ctx);
             return;
         }
         self.handle_keys(ctx);
@@ -935,6 +981,7 @@ impl eframe::App for App {
         }
         self.update_title(ctx);
         self.save_if_dirty();
+        self.apply_merged_settings(ctx);
         let busy = self.job.is_some()
             || self.size_rx.is_some()
             || self.panes.iter().any(Pane::is_loading)
@@ -949,8 +996,7 @@ impl Drop for App {
         if let Some(t) = crate::actions::temp_area_made() {
             let _ = std::fs::remove_dir_all(t);
         }
-        self.store_pane_state();
-        let _ = self.settings.save();
+        let _ = self.save_files();
     }
 }
 

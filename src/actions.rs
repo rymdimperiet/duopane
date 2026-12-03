@@ -16,7 +16,7 @@ use std::sync::mpsc;
 impl App {
     /// The keyboard is in the stack's frame, so commands work on its items.
     pub(crate) fn on_stack(&self) -> bool {
-        self.stack_view.focused && !self.settings.stack.is_empty()
+        self.stack_view.focused && !self.state.stack.is_empty()
     }
 
     /// The item under the cursor: the stack's while it has the keyboard,
@@ -25,7 +25,7 @@ impl App {
         if !self.on_stack() {
             return self.panes[self.active].cursor_entry().cloned();
         }
-        let p = self.settings.stack.get(self.stack_view.cursor)?.clone();
+        let p = self.state.stack.get(self.stack_view.cursor)?.clone();
         match self.stack_view.known(&p) {
             Some(found) => found,
             // Not looked at yet: ask now, but never wait long (a network folder).
@@ -36,7 +36,7 @@ impl App {
     /// The picked items (or the one under the cursor), from the stack or the pane.
     pub(crate) fn picked(&self) -> Vec<PathBuf> {
         if self.on_stack() {
-            self.stack_view.targets(&self.settings.stack)
+            self.stack_view.targets(&self.state.stack)
         } else {
             self.panes[self.active].targets()
         }
@@ -295,7 +295,7 @@ impl App {
 
     /// Alt+F1 / Alt+F2: the drive menu for one pane.
     pub fn open_places(&mut self, ctx: &egui::Context, pane: usize) {
-        let places = crate::places::gather(&self.settings.bookmarks, &self.settings.sftp_recent, &self.settings.remounts);
+        let places = crate::places::gather(&self.settings.bookmarks, &self.state.sftp, &self.state.remounts);
         let here = [self.panes[0].real_dir(), self.panes[1].real_dir()];
         self.modal = Some(Modal::Places(crate::places::PlacesMenu::new(pane, places, here, ctx)));
     }
@@ -316,16 +316,16 @@ impl App {
             }
             PlacesOutcome::Sftp(pane, target) => self.connect_sftp(pane, target, None),
             PlacesOutcome::AskSftp(pane) => {
-                let last = self.settings.sftp_recent.first().cloned().unwrap_or_default();
+                let last = self.state.sftp.first().cloned().unwrap_or_default();
                 let n = last.chars().count();
                 self.ask(tr!("sftp-title"), &tr!("sftp-hint"), last, InputPurpose::Sftp { pane }, Some(n));
             }
             PlacesOutcome::ForgetMount(point) => {
-                self.settings.remounts.retain(|r| r.point != point);
+                self.state.remounts.retain(|r| r.point != point);
                 self.dirty = true;
             }
             PlacesOutcome::Forget(target) => {
-                self.settings.sftp_recent.retain(|t| *t != target);
+                self.state.sftp.retain(|t| *t != target);
                 self.dirty = true;
             }
             PlacesOutcome::Unmount(place) => {
@@ -366,12 +366,11 @@ impl App {
         use crate::places::{Done, MountError};
         match r {
             Ok(Done::Mounted(dir)) => {
-                self.settings.remounts.retain(|r| r.point != dir);
+                self.state.remounts.retain(|r| r.point != dir);
                 if let Some(t) = job.sftp {
                     // Most recent first; a handful is plenty.
-                    self.settings.sftp_recent.retain(|x| *x != t);
-                    self.settings.sftp_recent.insert(0, t);
-                    self.settings.sftp_recent.truncate(10);
+                    crate::state::State::remember(&mut self.state.sftp, &t, 10);
+                    self.dirty = true;
                     self.dirty = true;
                 }
                 self.active = job.pane;
@@ -379,9 +378,9 @@ impl App {
             }
             Ok(Done::Unmounted(again)) => {
                 if let Some(r) = again {
-                    self.settings.remounts.retain(|x| x.point != r.point);
-                    self.settings.remounts.insert(0, r);
-                    self.settings.remounts.truncate(10);
+                    self.state.remounts.retain(|x| x.point != r.point);
+                    self.state.remounts.insert(0, r);
+                    self.state.remounts.truncate(10);
                     self.dirty = true;
                 }
                 self.set_status(tr!("unmounted", name = &job.name), false);
@@ -430,7 +429,7 @@ impl App {
         let mode = if mode == crate::lister_load::Mode::Hex { mode } else { crate::lister_load::Mode::Auto };
         if self.on_stack() {
             // The next (or previous) file on the stack, skipping folders.
-            let stack = &self.settings.stack;
+            let stack = &self.state.stack;
             let mut i = self.stack_view.cursor as isize;
             let path = loop {
                 i += dir;
@@ -630,12 +629,12 @@ impl App {
 
     /// Double Commander style "select/deselect by mask" (numpad + / -).
     pub fn ask_mask(&mut self, select: bool) {
-        let last = self.settings.mask_history.first().cloned().unwrap_or_else(|| "*".into());
+        let last = self.state.masks.first().cloned().unwrap_or_else(|| "*".into());
         let n = last.chars().count();
         let title = if select { tr!("mask-select") } else { tr!("mask-deselect") };
         let mut hint = tr!("mask-hint");
-        if self.settings.mask_history.len() > 1 {
-            hint = tr!("mask-recent", masks = self.settings.mask_history.iter().take(5).cloned().collect::<Vec<_>>().join("   "));
+        if self.state.masks.len() > 1 {
+            hint = tr!("mask-recent", masks = self.state.masks.iter().take(5).cloned().collect::<Vec<_>>().join("   "));
         }
         self.modal = Some(Modal::Input {
             title,
@@ -648,9 +647,7 @@ impl App {
     }
 
     fn apply_mask(&mut self, select: bool, mask: &str) {
-        self.settings.mask_history.retain(|m| m != mask);
-        self.settings.mask_history.insert(0, mask.to_string());
-        self.settings.mask_history.truncate(20);
+        crate::state::State::remember(&mut self.state.masks, mask, 20);
         self.dirty = true;
         let n = self.panes[self.active].select_by_mask(mask, select);
         if n == 0 {
@@ -1061,19 +1058,31 @@ impl App {
     }
 
     pub fn edit_settings(&mut self) {
-        self.store_pane_state();
-        if let Err(e) = self.settings.save() {
-            return self.set_status(tr!("couldnt-write-settings", error = e.to_string()), true);
+        if let Err(e) = self.save_files() {
+            self.set_status(e, true);
         }
         self.edit_in_editor(&Settings::file());
     }
 
     pub fn reload_settings(&mut self, ctx: &egui::Context) {
-        let (mut s, err) = Settings::load();
-        // Keep the folders currently open.
-        s.left_path = Some(self.panes[0].path.clone());
-        s.right_path = Some(self.panes[1].path.clone());
+        let (s, err) = Settings::load();
+        self.files.0.reset(&s);
         self.settings = s;
+        self.apply_settings(ctx);
+        if let Some(e) = err {
+            self.set_status(e, true);
+        }
+    }
+
+    /// Settings another window or an editor changed, found while saving.
+    pub(crate) fn apply_merged_settings(&mut self, ctx: &egui::Context) {
+        if std::mem::take(&mut self.settings_merged) {
+            self.apply_settings(ctx);
+        }
+    }
+
+    /// Brings everything in line with `self.settings` after it was replaced.
+    fn apply_settings(&mut self, ctx: &egui::Context) {
         theme::apply(ctx, &self.settings);
         crate::pane::set_collation(self.settings.sort_language);
         self.set_language();
@@ -1083,9 +1092,6 @@ impl App {
             p.set_show_hidden(show);
         }
         self.rebuild_bindings();
-        if let Some(e) = err {
-            self.set_status(e, true);
-        }
     }
 
     pub fn change_font(&mut self, ctx: &egui::Context, delta: f32) {
@@ -1139,8 +1145,10 @@ impl App {
         for b in &self.settings.bookmarks {
             add(&mut found, b.clone(), 400);
         }
-        for (k, v) in &self.settings.visited {
-            add(&mut found, PathBuf::from(k), 40 + ((*v as f32).ln() * 60.0) as i32);
+        let now = crate::state::now();
+        for (k, v) in &self.state.folders {
+            let rank = crate::state::State::rank(v, now);
+            add(&mut found, PathBuf::from(k), 40 + ((1.0 + rank).ln() * 60.0) as i32);
         }
         let home = dirs::home_dir();
         if let Some(h) = &home {
@@ -1285,7 +1293,7 @@ impl App {
                 for p in &mut self.panes {
                     p.renamed(from, &to); // keeps it in search results under its new name
                 }
-                if crate::stack::renamed(&mut self.settings.stack, from, &to) {
+                if crate::stack::renamed(&mut self.state.stack, from, &to) {
                     self.dirty = true;
                 }
                 let p = &mut self.panes[self.active];
@@ -1410,7 +1418,7 @@ impl App {
     pub fn stack_toggle(&mut self) {
         if self.on_stack() {
             let paths = self.picked();
-            self.settings.stack.retain(|p| !paths.contains(p));
+            self.state.stack.retain(|p| !paths.contains(p));
             self.dirty = true;
             return;
         }
@@ -1418,7 +1426,7 @@ impl App {
             return;
         }
         let paths = self.panes[self.active].targets();
-        let (added, removed) = crate::stack::toggle(&mut self.settings.stack, paths);
+        let (added, removed) = crate::stack::toggle(&mut self.state.stack, paths);
         if added + removed > 0 {
             self.dirty = true;
         }
@@ -1428,7 +1436,7 @@ impl App {
     pub fn stack_focus(&mut self) {
         if self.stack_view.focused {
             self.stack_view.focused = false;
-        } else if self.settings.stack.is_empty() {
+        } else if self.state.stack.is_empty() {
             self.set_status(tr!("stack-empty"), true);
         } else {
             self.stack_view.focused = true;
@@ -1447,7 +1455,7 @@ impl App {
             (true, _) => tr!("pane-bottom"),
         };
         let dest = (pane.archive.is_none() && pane.results.is_none()).then(|| crate::stack::Dest { path: pane.path.clone(), side });
-        let (changed, action) = self.stack_view.ui(root, &mut self.settings.stack, self.settings.font_size, dest);
+        let (changed, action) = self.stack_view.ui(root, &mut self.state.stack, self.settings.font_size, dest);
         if changed {
             self.dirty = true;
         }
@@ -1504,7 +1512,7 @@ impl App {
 
     /// Ctrl+Shift+G: empties the stack, after a quick Enter (Esc keeps it).
     pub fn ask_clear_stack(&mut self) {
-        let n = self.settings.stack.len();
+        let n = self.state.stack.len();
         if n == 0 {
             return self.set_status(tr!("stack-already-empty"), false);
         }
@@ -1519,7 +1527,7 @@ impl App {
     /// "Show it in the pane" (the stack's menu): its folder in the active pane,
     /// with the cursor on it.
     pub fn stack_reveal(&mut self) {
-        if let Some(p) = self.settings.stack.get(self.stack_view.cursor).cloned().filter(|_| self.on_stack()) {
+        if let Some(p) = self.state.stack.get(self.stack_view.cursor).cloned().filter(|_| self.on_stack()) {
             self.stack_action(crate::stack::StackAction::Reveal(p));
         }
     }
@@ -1527,20 +1535,20 @@ impl App {
     /// A finished copy: what came from the stack and was copied whole has been
     /// put down, so it comes off. Anything skipped or failed stays on.
     pub(crate) fn stack_put_down(&mut self, sources: &[PathBuf], copied: &[PathBuf]) {
-        let before = self.settings.stack.len();
+        let before = self.state.stack.len();
         let copying = &self.stack_copying;
-        self.settings.stack.retain(|p| !(copied.contains(p) && copying.contains(p)));
+        self.state.stack.retain(|p| !(copied.contains(p) && copying.contains(p)));
         for s in sources {
             self.stack_copying.remove(s);
         }
-        if self.settings.stack.len() != before {
+        if self.state.stack.len() != before {
             self.dirty = true;
         }
     }
 
     /// A finished move or delete: what's gone from where it was comes off the stack too.
     pub(crate) fn stack_forget_moved(&mut self, moved: Vec<PathBuf>) {
-        let on: Vec<PathBuf> = moved.into_iter().filter(|p| self.settings.stack.contains(p)).collect();
+        let on: Vec<PathBuf> = moved.into_iter().filter(|p| self.state.stack.contains(p)).collect();
         if on.is_empty() {
             return;
         }
@@ -1549,7 +1557,7 @@ impl App {
             on.into_iter().filter(|p| std::fs::symlink_metadata(p).is_err()).collect::<Vec<_>>()
         });
         if let Some(gone) = gone.filter(|g| !g.is_empty()) {
-            self.settings.stack.retain(|p| !gone.contains(p));
+            self.state.stack.retain(|p| !gone.contains(p));
             self.dirty = true;
         }
     }

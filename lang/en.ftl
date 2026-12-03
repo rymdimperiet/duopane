@@ -276,7 +276,6 @@ trash-title = Move to trash
 trash-question = Move { $what } to the trash?
 couldnt-open-terminal = Couldn't open a terminal: { $error }
 calculating-size = Calculating size…
-couldnt-write-settings = Couldn't write settings: { $error }
 help-move = Up, Down, PgUp, PgDn, Home, End: move (Shift selects)
 help-select = Space, Insert: select
 help-numpad = Numpad + - *: select by mask, deselect by mask, invert
@@ -610,7 +609,8 @@ props-hint-close = Enter or Esc closes
 
 ## The settings file
 
-settings-broken = Error in the settings file ({ $error }); using defaults
+settings-not-saved = Settings not saved: the file has an error ({ $error })
+settings-broken = Error in the settings file ({ $error }). Using defaults, and the file is left as it is.
 
 ## Quick view (Ctrl+Q) and the details in Properties
 

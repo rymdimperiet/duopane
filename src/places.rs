@@ -66,7 +66,7 @@ pub enum Again {
     Command { args: Vec<String>, point: PathBuf },
 }
 
-/// A mount Duopane unmounted, remembered (in the settings) so it can be mounted again.
+/// A mount Duopane unmounted, remembered (in the state file) so it can be mounted again.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 pub struct Remount {
     pub name: String,

@@ -9,7 +9,8 @@
 //! - `pane.rs`     – one folder listing: entries, cursor, selection, sorting, history
 //! - `fs_ops.rs`   – copy / move / delete / pack / unpack, run in the background with progress
 //! - `archive.rs`  – ZIP and TAR(.GZ) packing, unpacking and listing
-//! - `settings.rs` – the settings file (paths, bookmarks, key bindings, custom commands)
+//! - `settings.rs` – the settings file (bookmarks, key bindings, custom commands)
+//! - `state.rs`    – what's remembered: open folders, stack, visited folders
 //! - `lister.rs`   – the F3 viewer (text, pictures, PDF, music, video); loading in
 //!   `lister_load.rs`, playback in `media.rs`, web pages via `html.rs`
 //! - `rename.rs`   – batch rename patterns ([N], [E], [C], ...) and clash checks
@@ -56,7 +57,9 @@ mod rename;
 mod search;
 mod search_ui;
 mod settings;
+mod shared_file;
 mod stack;
+mod state;
 mod theme;
 mod ui;
 mod update;

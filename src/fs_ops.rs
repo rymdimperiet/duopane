@@ -1,7 +1,7 @@
 //! Copy, move and delete, run on a background thread so the window stays responsive.
 
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
@@ -632,6 +632,7 @@ fn forget_original(src: &Path, ctx: &mut Ctx) {
 /// copy leaves it untouched.
 fn copy_file(src: &Path, dst: &Path, meta: &fs::Metadata, ctx: &mut Ctx) -> bool {
     let tmp = part_name(dst);
+    note_part(&tmp);
     let result = (|| -> std::io::Result<bool> {
         let mut input = File::open(src)?;
         // Only we can read it until it's complete; then it gets the original's permissions.
@@ -688,6 +689,70 @@ fn part_name(dst: &Path) -> PathBuf {
         candidate = parent.join(format!("{base}{i}"));
     }
     candidate
+}
+
+/// The journal of part files this Duopane has started, one file per process in
+/// `dir`, so that the ones left by a crash (or a power cut) can be removed at the
+/// next start. Not set in tests.
+static JOURNAL: std::sync::Mutex<Option<File>> = std::sync::Mutex::new(None);
+
+/// Removes part files left by Duopanes that are no longer running, then starts
+/// this one's journal.
+pub fn start_journal(dir: &Path) {
+    clean_leftover_parts(dir, process_running);
+    let _ = fs::create_dir_all(dir);
+    let file = fs::OpenOptions::new().create(true).write(true).truncate(true).open(dir.join(std::process::id().to_string()));
+    *JOURNAL.lock().unwrap_or_else(|e| e.into_inner()) = file.ok();
+}
+
+/// No job is running: everything noted so far is finished or cleaned up.
+pub fn clear_journal() {
+    if let Some(f) = JOURNAL.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        let _ = f.set_len(0);
+        let _ = f.rewind();
+    }
+}
+
+/// Noted before the file is made, so there's never one the journal doesn't know.
+fn note_part(path: &Path) {
+    if let Some(f) = JOURNAL.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        let mut line = path.as_os_str().as_encoded_bytes().to_vec();
+        line.push(0); // names can hold newlines, never NUL
+        let _ = f.write_all(&line);
+    }
+}
+
+fn clean_leftover_parts(dir: &Path, running: impl Fn(u32) -> bool) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let Some(pid) = e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
+        if pid == std::process::id() || running(pid) {
+            continue;
+        }
+        let Ok(bytes) = fs::read(e.path()) else { continue };
+        for p in bytes.split(|b| *b == 0).filter(|p| !p.is_empty()) {
+            // SAFETY: written by `note_part` from an OsStr on this same system.
+            let p = PathBuf::from(unsafe { std::ffi::OsStr::from_encoded_bytes_unchecked(p) });
+            // Only ever a part file, and only a plain file (not a link to elsewhere).
+            let is_part = p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with('.') && n.contains(".duopane-part"));
+            if is_part && p.symlink_metadata().is_ok_and(|m| m.file_type().is_file()) {
+                let _ = fs::remove_file(&p);
+            }
+        }
+        let _ = fs::remove_file(e.path());
+    }
+}
+
+#[cfg(unix)]
+fn process_running(pid: u32) -> bool {
+    // Signal 0 only asks whether the process is there.
+    let Ok(pid) = i32::try_from(pid) else { return true };
+    unsafe { libc::kill(pid, 0) == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM) }
+}
+
+#[cfg(not(unix))]
+fn process_running(_pid: u32) -> bool {
+    true // can't tell: leave the files be
 }
 
 /// How two files compare, byte for byte.
@@ -846,6 +911,43 @@ mod tests {
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .filter(|n| n.contains("duopane-part"))
             .collect()
+    }
+
+    #[test]
+    fn part_files_left_by_a_crash_are_removed_and_nothing_else() {
+        let base = fresh("leftover");
+        let journal = base.join("parts");
+        fs::create_dir_all(&journal).unwrap();
+        let part = base.join(".film.mkv.duopane-part");
+        let part2 = base.join(".film.mkv.duopane-part2");
+        let still_copying = base.join(".other.mkv.duopane-part");
+        let real = base.join("notes.txt");
+        let linked = base.join(".linked.duopane-part");
+        for p in [&part, &part2, &still_copying, &real] {
+            fs::write(p, b"data").unwrap();
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&real, &linked).unwrap();
+        let list = |paths: &[&PathBuf]| {
+            let mut v = Vec::new();
+            for p in paths {
+                v.extend_from_slice(p.as_os_str().as_encoded_bytes());
+                v.push(0);
+            }
+            v
+        };
+        // A Duopane that crashed (pid 1001), and one still copying (1002). A
+        // journal could only list real files by mistake; they must survive that.
+        fs::write(journal.join("1001"), list(&[&part, &part2, &real, &linked, &base.join("gone.duopane-part")])).unwrap();
+        fs::write(journal.join("1002"), list(&[&still_copying])).unwrap();
+        clean_leftover_parts(&journal, |pid| pid == 1002);
+        assert!(!part.exists() && !part2.exists(), "leftovers removed");
+        assert!(still_copying.exists(), "a running Duopane's part file stays");
+        assert_eq!(fs::read(&real).unwrap(), b"data", "not a part file: untouched");
+        #[cfg(unix)]
+        assert!(linked.symlink_metadata().is_ok(), "a link is left alone");
+        assert!(!journal.join("1001").exists() && journal.join("1002").exists());
+        fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

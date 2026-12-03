@@ -26,7 +26,9 @@ rustfmt's default and a blanket reformat touches hundreds of places.
 results shown as one), `search.rs` + `search_ui.rs` (Find files), `quickview.rs`
 (Ctrl+Q), `places.rs` (Alt+F1/F2 drive menu, mounting), `open_with.rs` (Ctrl+Enter),
 `fs_ops.rs` (background copy/move/delete/pack/unpack jobs), `archive.rs`
-(zip/tar), `lister*.rs` + `media.rs` (F3 viewer), `settings.rs`, `theme.rs`.
+(zip/tar), `lister*.rs` + `media.rs` (F3 viewer), `settings.rs`, `state.rs`
+(open folders, stack, visited folders: what's remembered rather than chosen),
+`shared_file.rs` (how both are written), `theme.rs`.
 
 ## Rules that protect user data
 
@@ -44,6 +46,12 @@ results shown as one), `search.rs` + `search_ui.rs` (Find files), `quickview.rs`
 - A move across drives (or into an existing folder) deletes each original only
   after it has been copied, so skipped files stay where they were.
 - Drops with the mouse open the Copy/Move dialog; they never act directly.
+- Each running Duopane notes the part files it starts in a journal
+  (`fs_ops::start_journal`); at start, part files left by a crash are removed,
+  and only files named `.name.duopane-part`, never links.
+- The settings file is yours: `shared_file.rs` never writes over one that
+  doesn't read, and writes back only what this window changed, keeping changes
+  made by other windows or in an editor.
 - Each of these has a regression test. Keep them, and add one for any new way
   files can be lost.
 

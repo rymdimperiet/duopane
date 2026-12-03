@@ -1,7 +1,6 @@
 //! The settings file, stored as readable JSON so it can be edited by hand
 //! (command palette: "Edit settings file").
 
-use crate::pane::SortKey;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -66,22 +65,9 @@ fn default_output() -> String {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Settings {
-    pub left_path: Option<PathBuf>,
-    pub right_path: Option<PathBuf>,
     pub show_hidden: bool,
-    pub left_sort: SortKey,
-    pub left_ascending: bool,
-    pub right_sort: SortKey,
-    pub right_ascending: bool,
-    /// Second sorts (Ctrl+Shift+3–6), and whether they run ascending.
-    pub left_then: Option<(SortKey, bool)>,
-    pub right_then: Option<(SortKey, bool)>,
-    /// Where the panes divide, as a share of the window for the left (or top) one.
-    pub pane_split: f32,
     /// The panes one above the other instead of side by side.
     pub stacked_panes: bool,
-    /// Widths of the Size and Modified columns (dragged in the column headers).
-    pub columns: ColumnWidths,
     pub font_size: f32,
     /// Colour scheme name (see theme.rs), e.g. "Gruvbox Dark", "Nord".
     pub color_scheme: String,
@@ -114,33 +100,18 @@ pub struct Settings {
     /// Where Å, Ä, Ö and the like go when sorting by name: "Plain", "Swedish" or
     /// "Danish". None: follow the system's language.
     pub sort_language: Option<crate::pane::Collation>,
-    /// Lister: playback volume, 0.0 to 1.0.
-    pub volume: f32,
     pub confirm_delete: bool,
     /// Program used by "Edit" (F4). Empty: the system's default app.
     pub editor: String,
     /// Terminal used by "Open terminal here" (F9). Empty: detect one.
     pub terminal: String,
     pub bookmarks: Vec<PathBuf>,
-    /// Files and folders gathered with Ctrl+↓ / Ctrl+G (see stack.rs).
-    pub stack: Vec<PathBuf>,
     /// Whether what's on the stack is still there after a restart.
     pub keep_stack: bool,
     /// The language of the text, like "sv" (see lang/); empty = the system's.
     pub language: String,
-    /// SFTP servers connected to from the drive menu, most recent first.
-    pub sftp_recent: Vec<String>,
     /// Ask GitHub about once a day whether a newer Duopane is out (see update.rs).
     pub check_for_updates: bool,
-    /// When that was last asked (seconds since 1970), and the newest version it found.
-    pub last_update_check: Option<i64>,
-    pub newest_release: Option<String>,
-    /// Mounts Duopane unmounted, to offer mounting them again.
-    pub remounts: Vec<crate::places::Remount>,
-    /// Masks used with "Select by mask" (numpad +), most recent first.
-    pub mask_history: Vec<String>,
-    /// Folders you've opened and how often (used to rank "Go to").
-    pub visited: BTreeMap<String, u32>,
     /// Override default shortcuts: command id -> list of keys, e.g. "copy": ["F5", "Ctrl+Shift+C"].
     pub key_bindings: BTreeMap<String, Vec<String>>,
     pub custom_commands: Vec<CustomCommand>,
@@ -163,18 +134,8 @@ pub const STRIPE_MAX: f32 = 30.0;
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            left_path: None,
-            right_path: None,
             show_hidden: false,
-            left_sort: SortKey::Name,
-            left_ascending: true,
-            right_sort: SortKey::Name,
-            right_ascending: true,
-            left_then: None,
-            right_then: None,
-            pane_split: 0.5,
             stacked_panes: false,
-            columns: ColumnWidths::default(),
             font_size: 14.0,
             color_scheme: crate::theme::DEFAULT_SCHEME.into(),
             custom_colors: BTreeMap::new(),
@@ -191,21 +152,13 @@ impl Default for Settings {
             show_dotdot: true,
             cursor_frame: true,
             sort_language: None,
-            volume: 0.8,
             confirm_delete: true,
             editor: String::new(),
             terminal: String::new(),
             bookmarks: Vec::new(),
-            stack: Vec::new(),
             keep_stack: true,
             language: String::new(),
-            sftp_recent: Vec::new(),
             check_for_updates: true,
-            last_update_check: None,
-            newest_release: None,
-            remounts: Vec::new(),
-            mask_history: Vec::new(),
-            visited: BTreeMap::new(),
             key_bindings: BTreeMap::new(),
             lister_plugins: vec![ListerPlugin {
                 name: "SVG picture".into(),
@@ -250,27 +203,18 @@ impl Settings {
         }
     }
 
-    pub fn save(&self) -> Result<(), String> {
-        let path = Self::file();
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        let tmp = path.with_extension("json.tmp");
-        fs::write(&tmp, text).map_err(|e| e.to_string())?;
-        fs::rename(&tmp, &path).map_err(|e| e.to_string())
+    #[cfg(test)]
+    pub fn to_text(&self) -> String {
+        serde_json::to_string_pretty(self).unwrap_or_default()
     }
+}
 
-    pub fn record_visit(&mut self, path: &std::path::Path) {
-        let key = path.display().to_string();
-        *self.visited.entry(key).or_insert(0) += 1;
-        if self.visited.len() > 600 {
-            // Forget the least-visited folders.
-            let mut counts: Vec<(String, u32)> = self.visited.iter().map(|(k, v)| (k.clone(), *v)).collect();
-            counts.sort_by_key(|(_, v)| *v);
-            for (k, _) in counts.into_iter().take(100) {
-                self.visited.remove(&k);
-            }
-        }
+/// Writes a whole file in one go: a crash midway leaves the old one, not half of each.
+pub fn write_file(path: &std::path::Path, text: &str) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, path).map_err(|e| e.to_string())
 }

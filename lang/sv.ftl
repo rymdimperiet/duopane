@@ -265,7 +265,6 @@ trash-title = Flytta till papperskorgen
 trash-question = Flytta { $what } till papperskorgen?
 couldnt-open-terminal = Kunde inte öppna en terminal: { $error }
 calculating-size = Räknar ut storleken…
-couldnt-write-settings = Kunde inte skriva inställningarna: { $error }
 help-move = Upp, Ned, PgUp, PgDn, Home, End: flytta (Shift markerar)
 help-select = Mellanslag, Insert: markera
 help-numpad = Numeriskt + - *: markera med mönster, avmarkera med mönster, invertera
@@ -599,7 +598,8 @@ props-hint-close = Enter eller Esc stänger
 
 ## Inställningsfilen
 
-settings-broken = Fel i inställningsfilen ({ $error }); använder standardvärden
+settings-not-saved = Inställningarna sparades inte: filen har ett fel ({ $error })
+settings-broken = Fel i inställningsfilen ({ $error }). Använder standardvärden, och filen lämnas som den är.
 
 ## Snabbvy (Ctrl+Q) och detaljerna i Egenskaper
 

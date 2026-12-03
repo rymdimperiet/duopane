@@ -187,18 +187,18 @@ impl App {
                 let (left, right) = self.panes.split_at_mut(1);
                 let actions = &mut self.actions;
                 let quick_view = &mut self.quick_view;
-                let (split, columns, stacked) = (self.settings.pane_split, self.settings.columns, self.settings.stacked_panes);
+                let (split, columns, stacked) = (self.state.pane_split, self.state.columns, self.settings.stacked_panes);
                 let rects = pane_rects(ui.max_rect(), split, stacked);
                 let panes = [(&mut left[0], b0), (&mut right[0], b1)];
                 for (idx, (pane, bookmarked)) in panes.into_iter().enumerate() {
                     let col = &mut ui.new_child(egui::UiBuilder::new().max_rect([rects.0, rects.2][idx]));
                     match quick_view {
                         Some(qv) if qv.slot == idx => qv.ui(col),
-                        _ => pane_ui(col, pane, idx, active == idx, keys, bookmarked, &mut self.settings.columns, actions),
+                        _ => pane_ui(col, pane, idx, active == idx, keys, bookmarked, &mut self.state.columns, actions),
                     }
                 }
-                pane_divider(ui, rects.1, ui.max_rect(), stacked, &mut self.settings.pane_split, actions);
-                if self.settings.pane_split != split || self.settings.columns != columns {
+                pane_divider(ui, rects.1, ui.max_rect(), stacked, &mut self.state.pane_split, actions);
+                if self.state.pane_split != split || self.state.columns != columns {
                     self.dirty = true;
                 }
             });
@@ -209,7 +209,7 @@ impl App {
     pub(crate) fn pane_at(&self, p: egui::Pos2) -> Option<usize> {
         let r = self.panes_rect?;
         let stacked = self.settings.stacked_panes;
-        let mid = pane_rects(r, self.settings.pane_split, stacked).1.center();
+        let mid = pane_rects(r, self.state.pane_split, stacked).1.center();
         Some(usize::from(if stacked { p.y > mid.y } else { p.x > mid.x }))
     }
 }

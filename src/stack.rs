@@ -1,7 +1,7 @@
 //! The stack: files and folders gathered from anywhere (Ctrl+G), shown in a
 //! frame under the panes until they're dealt with. It only holds paths, never
 //! the files themselves, so nothing can be lost through it. The list is kept in
-//! the settings file (`stack`) and survives a restart.
+//! the state file (`stack`, see state.rs) and survives a restart.
 
 use crate::theme;
 use eframe::egui::{self, pos2, vec2, Align2, Key, Modifiers, Sense, Stroke};
@@ -30,7 +30,7 @@ struct Look {
     free: Option<u64>,
 }
 
-/// The frame's state between frames; the list itself lives in the settings.
+/// The frame's state between frames; the list itself lives in the state (state.rs).
 #[derive(Default)]
 pub struct StackView {
     /// None: not found (or not answering).
