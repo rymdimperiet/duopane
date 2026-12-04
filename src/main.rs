@@ -32,6 +32,10 @@
 //! - `filetypes.rs` – which kind a file is (picture, music, archive…), for its colour
 //! - `i18n.rs`     – the text shown, looked up by key in `lang/*.ftl` (`tr`, `tr!`)
 //! - `a11y.rs`     – what screen readers see of the painted lists
+//! - `undo.rs`     – Ctrl+Z
+//! - `crash.rs`    – crash.log, and telling about it at the next start
+//! - `thumb_cache.rs` – the thumbnails programs share (~/.cache/thumbnails)
+//! - `filemanager1.rs` – other apps' "Show in folder", over D-Bus
 
 // First, so `tr!` can be used in all the others.
 #[macro_use]
@@ -42,9 +46,12 @@ mod app;
 mod archive;
 mod checksum;
 mod commands;
+mod crash;
 mod dialogs;
 mod docs;
 mod filetypes;
+#[cfg(target_os = "linux")]
+mod filemanager1;
 mod fs_ops;
 mod html;
 mod lister;
@@ -69,13 +76,26 @@ mod shared_file;
 mod stack;
 mod state;
 mod theme;
+mod thumb_cache;
 mod thumbs;
 mod ui;
+mod undo;
 mod update;
 
+#[cfg(test)]
+#[test]
+fn software_centres_know_this_version() {
+    let info = include_str!("../packaging/io.github.rymdimperiet.duopane.metainfo.xml");
+    let line = format!("<release version=\"{}\"", env!("CARGO_PKG_VERSION"));
+    assert!(info.contains(&line), "add {line} date=\"…\"/> to the releases in packaging/*.metainfo.xml");
+}
+
 fn main() -> eframe::Result<()> {
+    crash::install();
     // Optional: `duopane <left folder> [right folder]`
     let args: Vec<std::path::PathBuf> = std::env::args_os().skip(1).map(Into::into).collect();
+    #[cfg(target_os = "linux")]
+    let file_manager = filemanager1::start();
 
     let mut viewport = eframe::egui::ViewportBuilder::default()
         .with_title("Duopane")
@@ -93,6 +113,15 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "Duopane",
         options,
-        Box::new(move |cc| Ok(Box::new(app::App::new(cc, args)))),
+        Box::new(move |cc| {
+            #[allow(unused_mut)]
+            let mut app = app::App::new(cc, args);
+            #[cfg(target_os = "linux")]
+            {
+                filemanager1::wake(&cc.egui_ctx);
+                app.file_manager_rx = Some(file_manager);
+            }
+            Ok(Box::new(app))
+        }),
     )
 }

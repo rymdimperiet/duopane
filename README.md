@@ -39,10 +39,12 @@ Shift or Ctrl for the rest). The main ones:
 | F5 / F6 | Copy / move to the other pane |
 | F2 | Rename (batch rename with several selected) |
 | F7 | New folder |
-| F8 / Shift+F8 | Trash / delete; Ctrl+Z restores from trash |
+| F8 / Shift+F8 | Trash / delete |
+| Ctrl+Z / Ctrl+Shift+Z | Undo / redo copy, move, rename, new folder, link, trash |
 | Alt+F5 / Alt+F9 | Pack / unpack |
 | Alt+F1 / Alt+F2 | Drives and places, left / right |
 | Ctrl+↓ | Add to the stack |
+| Ctrl+Shift+↑ / ↓ | Move in both panes at once (or Ctrl+Shift+wheel) |
 | Shift+F2 | Compare folders |
 | F12 | Appearance |
 
@@ -54,6 +56,11 @@ double-click resets.
 **Stack.** Ctrl+↓ (or Ctrl+G) collects files from anywhere in a list under the
 panes. Ctrl+Tab moves into it; Ctrl+←/→ copies the items to that pane, with Shift
 moves them. Removing items from the stack never touches the files.
+
+**Undo.** Ctrl+Z takes back the last thing done to files, then the one before.
+It never deletes and never replaces: copies go to the trash (unless changed
+since), moves go back only where the name is still free. Ctrl+Shift+Z (or
+Ctrl+Y) redoes what was undone, under the same rules.
 
 **Copy and move** run in the background and queue up. When a name is taken, the
 job pauses with Double Commander's choices (Overwrite, Skip, Rename, Overwrite
@@ -82,7 +89,8 @@ on KDE or `gio` with gvfs-smb elsewhere). Passwords are never saved.
 web pages (as a readable page, without scripts or styling), music, video (ffmpeg),
 archive listings and hex. On a folder it shows a tree. N/P
 go to the next and previous file. Pictures get a strip of the folder's other
-pictures along the top (T hides it).
+pictures along the top (T hides it), using the thumbnails other programs have
+already made (`~/.cache/thumbnails`) and sharing the ones it makes.
 
 **Quick view** (Ctrl+Q) puts the details of the file under the cursor in the
 other pane: size, permissions, EXIF, tags, PDF info, archive contents, folder
@@ -92,9 +100,18 @@ totals.
 patterns, find and replace with regex, and case changes. It shows a live preview
 and can be undone.
 
+**Default file manager.** "Use Duopane as the default file manager" in the
+command palette makes folders opened from other apps, and their "Show in folder"
+buttons (browser downloads, mail attachments), open in Duopane. The opposite
+command gives the job back to the one before. Dolphin keeps answering while it
+was open first, and hands over when it closes.
+
 **Also:** Open with (Ctrl+Enter), checksums (SHA-256, checks SHA256SUMS), properties
 and permissions (Alt+Enter), secondary sort (Ctrl+click a column), bookmarks
 (Ctrl+B).
+
+If Duopane crashes, what happened is written to `~/.local/state/duopane/crash.log`,
+and the next start says so. Adding it to a bug report helps a lot.
 
 ## Settings
 

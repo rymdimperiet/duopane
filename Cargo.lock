@@ -971,6 +971,7 @@ dependencies = [
  "kamadak-exif",
  "libc",
  "open",
+ "png",
  "raw-window-handle",
  "regex",
  "rodio",
@@ -983,7 +984,9 @@ dependencies = [
  "unic-langid",
  "wayland-backend",
  "wayland-client",
+ "wayland-protocols",
  "winit",
+ "zbus",
  "zip",
 ]
 

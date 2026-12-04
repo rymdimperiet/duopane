@@ -28,7 +28,9 @@ results shown as one), `search.rs` + `search_ui.rs` (Find files), `quickview.rs`
 `fs_ops.rs` (background copy/move/delete/pack/unpack jobs), `archive.rs`
 (zip/tar), `lister*.rs` + `media.rs` (F3 viewer; `thumbs.rs` its picture strip,
 `pdf_find.rs` Ctrl+F in PDFs), `docs.rs` (text inside PDF/Office files),
-`smb.rs` (Windows shares), `a11y.rs` (screen readers), `settings.rs`, `state.rs`
+`smb.rs` (Windows shares), `a11y.rs` (screen readers), `undo.rs` (Ctrl+Z),
+`thumb_cache.rs` (shared thumbnails), `filemanager1.rs` ("Show in folder" over
+D-Bus), `crash.rs` (crash.log), `settings.rs`, `state.rs`
 (open folders, stack, visited folders: what's remembered rather than chosen),
 `shared_file.rs` (how both are written), `theme.rs`.
 
@@ -47,6 +49,12 @@ results shown as one), `search.rs` + `search_ui.rs` (Find files), `quickview.rs`
   unpack and extract all use it, so a new job that writes files should too.
 - A symbolic link (Ctrl+Shift+S, `fs_ops::make_link`) never replaces anything
   already at its name, not even a broken link.
+- Undo (`undo.rs`) never deletes and never replaces. File jobs note only what
+  they put where nothing was (`fs_ops::Step`); undo trashes copies (not ones
+  changed since), moves things back with `ConflictPolicy::Skip`, and renames
+  with `rename_no_replace`. Redo is an undo of what the undo did (it notes
+  its own steps), so the same rules hold. A new job that makes or moves files
+  should note its steps too.
 - A move across drives (or into an existing folder) deletes each original only
   after it has been copied, so skipped files stay where they were.
 - Drops with the mouse open the Copy/Move dialog; they never act directly.
@@ -90,6 +98,9 @@ results shown as one), `search.rs` + `search_ui.rs` (Find files), `quickview.rs`
 - UI tests run egui frames headlessly with synthetic pointer events
   (`ui.rs` tests); use that for mouse behaviour rather than a real window.
 - Tests use temporary folders named `duopane-<what>-<pid>` and remove them.
+  They never write to the user's real places: `thumb_cache::base()` and
+  `crash.rs` give none under `cfg(test)`, and the D-Bus test is `#[ignore]`d
+  (run it on a bus of its own: `dbus-run-session -- cargo test -- --ignored`).
 
 ## Style
 

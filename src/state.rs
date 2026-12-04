@@ -51,6 +51,8 @@ pub struct State {
     /// SFTP servers and Windows shares connected to from the drive menu, most
     /// recent first.
     pub sftp: Vec<String>,
+    /// The default file manager before Duopane was made it, to go back to.
+    pub previous_file_manager: Option<String>,
 }
 
 impl Default for State {
@@ -74,6 +76,7 @@ impl Default for State {
             folders: BTreeMap::new(),
             masks: Vec::new(),
             sftp: Vec::new(),
+            previous_file_manager: None,
         }
     }
 }

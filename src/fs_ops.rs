@@ -3,7 +3,7 @@
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -88,6 +88,69 @@ impl Conflict {
     }
 }
 
+/// Something a job did that Ctrl+Z can take back. Only what went where nothing
+/// was is noted: a file that replaced another can't bring the old one back.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Step {
+    /// Moved (or renamed) from the first path to the second.
+    Moved(PathBuf, PathBuf),
+    /// Made here. For a file, its size and time just after, so undo can tell
+    /// whether it has been changed since.
+    Made(PathBuf, Option<Stamp>),
+    /// Moved to the trash from here.
+    Trashed(PathBuf),
+    /// A link taken away (by undo): where it was, and what it pointed to.
+    Unlinked(PathBuf, PathBuf),
+}
+
+/// A file's size and modification time.
+pub type Stamp = (u64, Option<std::time::SystemTime>);
+
+/// The size and time of a file (None for folders, links and what isn't there).
+pub fn stamp(p: &Path) -> Option<Stamp> {
+    let m = fs::symlink_metadata(p).ok()?;
+    m.is_file().then(|| (m.len(), m.modified().ok()))
+}
+
+/// The outermost of `path` and its parents that doesn't exist yet: what making
+/// `path` (with any folders on the way) adds. `path` itself when it all exists.
+pub fn first_missing(path: &Path) -> PathBuf {
+    let mut top = path.to_path_buf();
+    let mut cur = path.parent();
+    while let Some(c) = cur {
+        if c.as_os_str().is_empty() || c.symlink_metadata().is_ok() {
+            break;
+        }
+        top = c.to_path_buf();
+        cur = c.parent();
+    }
+    top
+}
+
+/// Renames, but never over something already at `to`.
+pub fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput));
+        let (a, b) = (c(from)?, c(to)?);
+        // SAFETY: both are valid NUL-terminated paths that outlive the call.
+        let r = unsafe { libc::renameat2(libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), libc::RENAME_NOREPLACE) };
+        if r == 0 {
+            return Ok(());
+        }
+        let e = io::Error::last_os_error();
+        // Drives that can't promise it (some network and FUSE ones) get the check below.
+        if !matches!(e.raw_os_error(), Some(libc::EINVAL) | Some(libc::ENOSYS) | Some(libc::EOPNOTSUPP)) {
+            return Err(e);
+        }
+    }
+    if to.symlink_metadata().is_ok() {
+        return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+    }
+    fs::rename(from, to)
+}
+
 #[derive(Clone, Debug)]
 pub enum JobSpec {
     /// Copy (or move, when `mv`) each `(source, destination)` pair.
@@ -127,7 +190,7 @@ impl JobSpec {
 
 enum JobMsg {
     Progress { done: u64, total: u64, current: String },
-    Done { errors: Vec<String>, cancelled: bool, copied: Vec<PathBuf> },
+    Done { errors: Vec<String>, cancelled: bool, copied: Vec<PathBuf>, steps: Vec<Step> },
     Conflict(Conflict),
 }
 
@@ -152,6 +215,11 @@ pub struct JobHandle {
     /// A copy job's sources, and the ones copied whole (nothing skipped or failed).
     pub sources: Vec<PathBuf>,
     pub copied: Vec<PathBuf>,
+    /// What can be undone, once the job has ended.
+    pub steps: Vec<Step>,
+    /// This job is part of an undo or redo: its steps go to that entry
+    /// (see `undo.rs`) instead of becoming a new thing to undo.
+    pub undoing: Option<u64>,
 }
 
 impl JobHandle {
@@ -164,9 +232,10 @@ impl JobHandle {
                     self.total = total;
                     self.current = current;
                 }
-                JobMsg::Done { errors, cancelled, copied } => {
+                JobMsg::Done { errors, cancelled, copied, steps } => {
                     self.finished = Some((errors, cancelled));
                     self.copied = copied;
+                    self.steps = steps;
                 }
                 JobMsg::Conflict(c) => self.conflict = Some(c),
             }
@@ -213,6 +282,8 @@ pub fn start(spec: JobSpec) -> JobHandle {
         moved,
         sources,
         copied: Vec::new(),
+        steps: Vec::new(),
+        undoing: None,
     }
 }
 
@@ -231,6 +302,10 @@ pub(crate) struct Ctx {
     skipped: usize,
     /// Copies that went all the way: nothing skipped, no errors.
     whole: Vec<PathBuf>,
+    /// What can be undone.
+    steps: Vec<Step>,
+    /// Inside a folder that's new: noted as a whole, not item by item.
+    in_new: bool,
 }
 
 impl Ctx {
@@ -251,6 +326,13 @@ impl Ctx {
 
     pub(crate) fn error(&mut self, path: &Path, e: impl std::fmt::Display) {
         self.errors.push(format!("{}: {}", path.display(), e));
+    }
+
+    /// Notes `src` gone to `dst`, where nothing was (`new`), for undo.
+    fn note(&mut self, src: &Path, dst: &Path, new: bool) {
+        if new {
+            self.steps.push(if self.moving { Step::Moved(src.to_path_buf(), dst.to_path_buf()) } else { Step::Made(dst.to_path_buf(), stamp(dst)) });
+        }
     }
 
     /// Where `new` should be written, given that it's going to `dst`. Returns `dst`
@@ -337,7 +419,7 @@ fn run(spec: JobSpec, tx: mpsc::Sender<JobMsg>, cancel: Arc<AtomicBool>) {
         JobSpec::Transfer { policy, .. } | JobSpec::Unpack { policy, .. } | JobSpec::Extract { policy, .. } => *policy,
         _ => ConflictPolicy::Ask,
     };
-    let mut ctx = Ctx { tx, cancel, done: 0, total: 0, errors: Vec::new(), last_report: Instant::now(), policy, moving: false, skipped: 0, whole: Vec::new() };
+    let mut ctx = Ctx { tx, cancel, done: 0, total: 0, errors: Vec::new(), last_report: Instant::now(), policy, moving: false, skipped: 0, whole: Vec::new(), steps: Vec::new(), in_new: false };
     match spec {
         JobSpec::Transfer { mv, items, .. } => {
             let sizes: Vec<u64> = items.iter().map(|(s, _)| tree_size(s)).collect();
@@ -375,11 +457,15 @@ fn run(spec: JobSpec, tx: mpsc::Sender<JobMsg>, cancel: Arc<AtomicBool>) {
                     continue;
                 };
                 if !(is_real_dir(src) && is_real_dir(&dst)) {
+                    let new = dst.symlink_metadata().is_err();
                     // Same drive: a rename does it at once (and replaces a file atomically).
                     if !clear_way(src, &dst, &mut ctx) {
                         continue;
                     }
                     if fs::rename(src, &dst).is_ok() {
+                        if new {
+                            ctx.steps.push(Step::Moved(src.clone(), dst.clone()));
+                        }
                         ctx.done += size;
                         continue;
                     }
@@ -403,14 +489,21 @@ fn run(spec: JobSpec, tx: mpsc::Sender<JobMsg>, cancel: Arc<AtomicBool>) {
                 } else {
                     trash::delete(p).map_err(|e| e.to_string())
                 };
-                if let Err(e) = res {
-                    ctx.error(p, e);
+                match res {
+                    Ok(()) if !permanent => ctx.steps.push(Step::Trashed(p.clone())),
+                    Ok(()) => {}
+                    Err(e) => ctx.error(p, e),
                 }
                 ctx.done += 1;
             }
         }
         JobSpec::Pack { sources, archive, format, level, delete_after } => {
+            let new = archive.symlink_metadata().is_err();
             let finished = crate::archive::pack(&sources, &archive, format, level, &mut ctx);
+            // Packing that deleted the originals can't be taken back.
+            if finished && new && !delete_after {
+                ctx.steps.push(Step::Made(archive.clone(), stamp(&archive)));
+            }
             if !finished {
                 let _ = fs::remove_file(&archive); // cancelled: don't leave half an archive
             } else if delete_after && ctx.errors.is_empty() {
@@ -431,16 +524,21 @@ fn run(spec: JobSpec, tx: mpsc::Sender<JobMsg>, cancel: Arc<AtomicBool>) {
                     break;
                 }
                 let target = crate::archive::unpack_target(a, &dest, into_folder);
+                let (fresh, new) = (target.symlink_metadata().is_err(), first_missing(&target));
                 if let Err(e) = fs::create_dir_all(&target) {
                     ctx.error(&target, e);
                     continue;
+                }
+                // Unpacked into a new folder of its own: undo takes the folder.
+                if fresh {
+                    ctx.steps.push(Step::Made(new, None));
                 }
                 crate::archive::unpack(a, &target, &mut ctx);
             }
         }
     }
     let cancelled = ctx.cancelled();
-    let _ = ctx.tx.send(JobMsg::Done { errors: ctx.errors, cancelled, copied: ctx.whole });
+    let _ = ctx.tx.send(JobMsg::Done { errors: ctx.errors, cancelled, copied: ctx.whole, steps: ctx.steps });
 }
 
 /// Makes a symbolic link at `link` pointing to `target`. Never replaces
@@ -498,14 +596,64 @@ fn is_real_dir(p: &Path) -> bool {
 
 /// Total size in bytes of a file or folder (symlinks are not followed).
 pub fn tree_size(p: &Path) -> u64 {
+    tree_size_until(p, &AtomicBool::new(false))
+}
+
+/// Like [`tree_size`], but gives up (with what it has) once `stop` is set.
+///
+/// Like `du`, every file has to be asked its size. Done one at a time that's
+/// slow on a big tree, so several threads take folders from a shared list,
+/// and each file is asked through its open folder (`DirEntry::metadata`)
+/// rather than by its whole path.
+pub fn tree_size_until(p: &Path, stop: &AtomicBool) -> u64 {
+    use std::sync::{Condvar, Mutex};
     match fs::symlink_metadata(p) {
-        Ok(m) if m.is_dir() => fs::read_dir(p)
-            .map(|rd| rd.flatten().map(|e| tree_size(&e.path())).sum())
-            .unwrap_or(0),
-        Ok(m) if m.file_type().is_symlink() => 0,
-        Ok(m) => m.len(),
-        Err(_) => 0,
+        Ok(m) if m.is_dir() => {}
+        Ok(m) if m.file_type().is_symlink() => return 0,
+        Ok(m) => return m.len(),
+        Err(_) => return 0,
     }
+    let total = AtomicU64::new(0);
+    // Folders waiting to be read, and how many are not finished yet.
+    let work = Mutex::new((vec![p.to_path_buf()], 1usize));
+    let wake = Condvar::new();
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| loop {
+                let dir = {
+                    let Ok(mut w) = work.lock() else { return };
+                    loop {
+                        if stop.load(Ordering::Relaxed) || w.1 == 0 {
+                            wake.notify_all();
+                            return;
+                        }
+                        if let Some(d) = w.0.pop() {
+                            break d;
+                        }
+                        w = match wake.wait(w) {
+                            Ok(w) => w,
+                            Err(_) => return,
+                        };
+                    }
+                };
+                let (mut sub, mut bytes) = (Vec::new(), 0);
+                for e in fs::read_dir(&dir).into_iter().flatten().flatten() {
+                    match e.file_type() {
+                        Ok(t) if t.is_dir() => sub.push(e.path()),
+                        Ok(t) if t.is_symlink() => {}
+                        _ => bytes += e.metadata().map_or(0, |m| m.len()),
+                    }
+                }
+                total.fetch_add(bytes, Ordering::Relaxed);
+                let Ok(mut w) = work.lock() else { return };
+                w.1 = w.1 + sub.len() - 1;
+                w.0.extend(sub);
+                wake.notify_all();
+            });
+        }
+    });
+    total.into_inner()
 }
 
 pub fn remove_path(p: &Path) -> std::io::Result<()> {
@@ -557,6 +705,8 @@ fn copy_tree(src: &Path, dst: &Path, ctx: &mut Ctx, placed: bool) {
             }
         }
     };
+    // Nothing there yet: undo can take it back (a folder as a whole).
+    let new = !ctx.in_new && dst.symlink_metadata().is_err();
     if !clear_way(src, &dst, ctx) {
         return;
     }
@@ -567,6 +717,7 @@ fn copy_tree(src: &Path, dst: &Path, ctx: &mut Ctx, placed: bool) {
     // fails and the copy below runs.
     if ctx.moving && !(ft.is_dir() && is_real_dir(&dst)) && fs::rename(src, &dst).is_ok() {
         ctx.done += if ft.is_dir() { tree_size(&dst) } else { meta.len() };
+        ctx.note(src, &dst, new);
         return;
     }
     if ft.is_symlink() {
@@ -585,7 +736,10 @@ fn copy_tree(src: &Path, dst: &Path, ctx: &mut Ctx, placed: bool) {
         let res = fs::copy(src, &dst).map(|_| ());
         let _ = target;
         match res {
-            Ok(()) => forget_original(src, ctx),
+            Ok(()) => {
+                forget_original(src, ctx);
+                ctx.note(src, &dst, new);
+            }
             Err(e) => ctx.error(&dst, e),
         }
     } else if ft.is_dir() {
@@ -600,22 +754,29 @@ fn copy_tree(src: &Path, dst: &Path, ctx: &mut Ctx, placed: bool) {
         }
         let children = match fs::read_dir(src) {
             Ok(rd) => rd,
-            Err(e) => return ctx.error(src, e),
+            Err(e) => {
+                ctx.note(src, &dst, new);
+                return ctx.error(src, e);
+            }
         };
+        let outer = ctx.in_new;
+        ctx.in_new = outer || new;
         for child in children.flatten() {
             copy_tree(&child.path(), &dst.join(child.file_name()), ctx, false);
             if ctx.cancelled() {
-                let _ = fs::set_permissions(&dst, plain_permissions(&meta));
-                return;
+                break;
             }
         }
+        ctx.in_new = outer;
         let _ = fs::set_permissions(&dst, plain_permissions(&meta));
-        if ctx.moving {
+        ctx.note(src, &dst, new);
+        if ctx.moving && !ctx.cancelled() {
             // Only goes if everything in it was moved; skipped or failed files keep it.
             let _ = fs::remove_dir(src);
         }
     } else if copy_file(src, &dst, &meta, ctx) {
         forget_original(src, ctx);
+        ctx.note(src, &dst, new);
     }
 }
 
@@ -1034,6 +1195,8 @@ mod tests {
             moving: false,
             skipped: 0,
             whole: Vec::new(),
+            steps: Vec::new(),
+            in_new: false,
         };
         let meta = fs::metadata(base.join("new.txt")).unwrap();
         copy_file(&base.join("new.txt"), &base.join("old.txt"), &meta, &mut ctx);
@@ -1256,6 +1419,28 @@ mod tests {
         assert!(!base.join("src/b.txt").exists() && !base.join("src/c.txt").exists());
         assert_eq!(read(base.join("dst/src/a.txt")), "old");
         assert_eq!(read(base.join("dst/src/b.txt")), "new");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// Folder totals: every file at any depth, links not followed.
+    #[test]
+    fn folder_sizes_add_up() {
+        let base = std::env::temp_dir().join(format!("duopane-treesize-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let mut want = 0;
+        for i in 0..40 {
+            let dir = base.join(format!("d{}/e{}", i % 7, i % 3));
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join(format!("f{i}")), vec![0u8; i * 10]).unwrap();
+            want += i as u64 * 10;
+        }
+        fs::create_dir_all(base.join("empty/deeper")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&base, base.join("d0/loop")).unwrap();
+        assert_eq!(tree_size(&base), want);
+        assert_eq!(tree_size(&base.join("d1/e1/f1")), 10);
+        assert_eq!(tree_size(&base.join("missing")), 0);
+        assert_eq!(tree_size_until(&base, &AtomicBool::new(true)), 0, "stopped before it began");
         let _ = fs::remove_dir_all(&base);
     }
 

@@ -37,6 +37,8 @@ fontdb = "0.24"
 skrifa = { version = "0.44", default-features = false, features = ["std"] }
 ignore = "0.4"
 kamadak-exif = "0.6"
+# The shared thumbnails' tags (thumb_cache.rs); already comes with `image`.
+png = "0.18"
 fluent-bundle = "0.16"
 unic-langid = "0.9"
 # Find files: text inside files, with ripgrep's own search (binary files skipped,
@@ -53,16 +55,21 @@ libc = "0.2"
 # All three already come with eframe/winit; these lines only let Duopane use them.
 [target.'cfg(target_os = "linux")'.dependencies]
 wayland-client = "0.31"
+# Already in through winit: only for coming forward on "Show in folder".
+wayland-protocols = { version = "0.32", default-features = false, features = ["client", "staging"] }
 wayland-backend = { version = "0.3", features = ["client_system"] }
 raw-window-handle = "0.6"
 # winit's own defaults (window decorations on GNOME, libwayland loaded at run
 # time), which eframe only turns on along with its wgpu renderer.
 winit = "0.30"
+# "Show in folder" from other apps (filemanager1.rs); already comes with
+# AccessKit, this only adds its plain (blocking) calls.
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 
 [profile.release]
 opt-level = 3
 lto = "thin"
-strip = true
+strip = "debuginfo"
 
 [dev-dependencies]
 fluent-syntax = "0.12"

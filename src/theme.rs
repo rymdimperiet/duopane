@@ -253,6 +253,9 @@ pub fn apply(ctx: &egui::Context, s: &Settings) {
     // back and the momentum left over would send the list racing off.
     no_rubber_band(ctx);
     ctx.global_style_mut(|st| {
+        // Off is a delay nobody waits out: rows moving under a resting mouse
+        // pop them up while working from the keyboard.
+        st.interaction.tooltip_delay = if s.tooltips { 0.5 } else { 1.0e7 };
         st.text_styles.insert(TextStyle::Body, FontId::new(size, FontFamily::Proportional));
         st.text_styles.insert(TextStyle::Button, FontId::new(size, FontFamily::Proportional));
         st.text_styles.insert(TextStyle::Monospace, FontId::new(size, FontFamily::Monospace));

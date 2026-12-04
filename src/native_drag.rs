@@ -48,6 +48,7 @@ use wayland_client::protocol::wl_pointer::{self, WlPointer};
 use wayland_client::protocol::wl_registry::WlRegistry;
 use wayland_client::protocol::wl_seat::{self, WlSeat};
 use wayland_client::protocol::wl_surface::WlSurface;
+use wayland_protocols::xdg::activation::v1::client::xdg_activation_v1::XdgActivationV1;
 use wayland_client::{event_created_child, Connection, Dispatch, Proxy, QueueHandle, WEnum};
 
 /// With `DUOPANE_DEBUG_DRAG=1`, says what's happening on stderr (for bug reports).
@@ -151,6 +152,8 @@ pub struct NativeDrag {
     manager: WlDataDeviceManager,
     device: WlDataDevice,
     surface: WlSurface,
+    /// For coming forward when another app asks ("Show in folder").
+    activation: Option<XdgActivationV1>,
     shared: Arc<Mutex<Shared>>,
     rx: mpsc::Receiver<DragEvent>,
     paste_rx: mpsc::Receiver<()>,
@@ -176,6 +179,7 @@ impl NativeDrag {
         let manager: WlDataDeviceManager = globals.bind(&qh, 1..=3, ()).ok()?;
         let seat: WlSeat = globals.bind(&qh, 1..=5, ()).ok()?;
         let device = manager.get_data_device(&seat, &qh, ());
+        let activation: Option<XdgActivationV1> = globals.bind(&qh, 1..=1, ()).ok();
         let shared = Arc::new(Mutex::new(Shared::default()));
         let (tx, rx) = mpsc::channel();
         let (paste_tx, paste_rx) = mpsc::channel();
@@ -222,7 +226,7 @@ impl NativeDrag {
                 }
             })
             .ok()?;
-        Some(NativeDrag { conn, qh, manager, device, surface, shared, rx, paste_rx, stop, thread: Some(thread) })
+        Some(NativeDrag { conn, qh, manager, device, surface, activation, shared, rx, paste_rx, stop, thread: Some(thread) })
     }
 
     /// Stops the dispatch thread and waits for it. Call while the window (and
@@ -232,6 +236,15 @@ impl NativeDrag {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+    }
+
+    /// Brings the window forward with another app's activation token (it came
+    /// with the request; the desktop decides whether it's still good).
+    pub fn activate(&self, token: &str) -> bool {
+        let Some(a) = &self.activation else { return false };
+        a.activate(token.to_string(), &self.surface);
+        debug!("activate with token {token}");
+        self.conn.flush().is_ok()
     }
 
     /// True while a mouse button is held over the window (a drag can start).
@@ -418,6 +431,10 @@ pub fn parse_uri_list(text: &str) -> Vec<PathBuf> {
 
 impl Dispatch<WlRegistry, GlobalListContents> for State {
     fn event(_: &mut Self, _: &WlRegistry, _: <WlRegistry as Proxy>::Event, _: &GlobalListContents, _: &Connection, _: &QueueHandle<Self>) {}
+}
+
+impl Dispatch<XdgActivationV1, ()> for State {
+    fn event(_: &mut Self, _: &XdgActivationV1, _: <XdgActivationV1 as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
 }
 
 impl Dispatch<WlDataDeviceManager, ()> for State {

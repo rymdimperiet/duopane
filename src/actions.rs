@@ -608,8 +608,10 @@ impl App {
     }
 
     /// Renames in two steps (to temporary names, then to the new ones) so names can be swapped.
+    /// Never renames over a file that's there: one whose new name (and old
+    /// name) has been taken keeps its temporary name, and the error says which.
     /// Returns the (new, old) pairs that succeeded, and any errors.
-    fn rename_pairs(dir: &Path, pairs: &[(String, String)]) -> (Vec<(String, String)>, Vec<String>) {
+    pub(crate) fn rename_pairs(dir: &Path, pairs: &[(String, String)]) -> (Vec<(String, String)>, Vec<String>) {
         let mut errors = Vec::new();
         let mut temps = Vec::new();
         for (i, (old, _)) in pairs.iter().enumerate() {
@@ -625,11 +627,15 @@ impl App {
         let mut done = Vec::new();
         for ((old, new), tmp) in pairs.iter().zip(temps) {
             let Some(tmp) = tmp else { continue };
-            match std::fs::rename(dir.join(&tmp), dir.join(new)) {
+            match fs_ops::rename_no_replace(&dir.join(&tmp), &dir.join(new)) {
                 Ok(()) => done.push((new.clone(), old.clone())),
                 Err(e) => {
-                    errors.push(format!("{old} → {new}: {e}"));
-                    let _ = std::fs::rename(dir.join(&tmp), dir.join(old)); // put it back
+                    let e = if e.kind() == std::io::ErrorKind::AlreadyExists { tr!("batch-exists") } else { e.to_string() };
+                    if fs_ops::rename_no_replace(&dir.join(&tmp), &dir.join(old)).is_ok() {
+                        errors.push(format!("{old} → {new}: {e}"));
+                    } else {
+                        errors.push(tr!("rename-kept-as", old = old.as_str(), new = new.as_str(), error = e, tmp = tmp.as_str()));
+                    }
                 }
             }
         }
@@ -643,23 +649,12 @@ impl App {
         }
         let (done, errors) = Self::rename_pairs(&dir, &pairs);
         let n = done.len();
-        self.last_batch = Some((dir, done));
+        self.remember_undo(crate::undo::Undo::Renamed { dir, pairs: done });
         self.reload_all();
         if errors.is_empty() {
         } else {
             self.set_status(tr!("batch-some-failed", done = n, failed = errors.len()), true);
             self.modal = Some(Modal::Message { title: tr!("batch-failed-title"), text: errors.join("\n") });
-        }
-    }
-
-    pub fn undo_batch_rename(&mut self) {
-        let Some((dir, done)) = self.last_batch.take() else {
-            return self.set_status(tr!("batch-nothing-to-undo"), true);
-        };
-        let (_, errors) = Self::rename_pairs(&dir, &done);
-        self.reload_all();
-        if !errors.is_empty() {
-            self.modal = Some(Modal::Message { title: tr!("batch-undo-failed-title"), text: errors.join("\n") });
         }
     }
 
@@ -962,6 +957,8 @@ impl App {
                 }
             }
         }
+        let steps = made.iter().map(|l| fs_ops::Step::Made(l.clone(), None)).collect();
+        self.remember_undo(crate::undo::Undo::Steps { what: tr!("links-made", count = made.len()), steps });
         if failed.is_empty() {
             self.set_status(tr!("links-made", count = made.len()), false);
         } else {
@@ -1382,8 +1379,13 @@ impl App {
             InputPurpose::Rename(from) => self.rename(&from, &text),
             InputPurpose::NewFolder => {
                 let path = self.resolve_input_path(&text);
+                let new = fs_ops::first_missing(&path);
+                let fresh = path.symlink_metadata().is_err();
                 match std::fs::create_dir_all(&path) {
                     Ok(()) => {
+                        if fresh {
+                            self.remember_undo(crate::undo::Undo::Steps { what: tr!("undo-what-new-folder", name = text.as_str()), steps: vec![fs_ops::Step::Made(new, None)] });
+                        }
                         let first = text.split('/').next().unwrap_or(&text).to_string();
                         let p = &mut self.panes[self.active];
                         p.reload();
@@ -1394,11 +1396,15 @@ impl App {
             }
             InputPurpose::NewFile => {
                 let path = self.resolve_input_path(&text);
+                let new = fs_ops::first_missing(&path);
                 if let Some(parent) = path.parent() {
                     let _ = std::fs::create_dir_all(parent);
                 }
                 match std::fs::File::create_new(&path) {
                     Ok(_) => {
+                        // Undo takes it back while it's still empty (folders made for it with it).
+                        let was = if new == path { fs_ops::stamp(&path) } else { None };
+                        self.remember_undo(crate::undo::Undo::Steps { what: tr!("undo-what-new-file", name = text.as_str()), steps: vec![fs_ops::Step::Made(new, was)] });
                         let p = &mut self.panes[self.active];
                         p.reload();
                         if let Some(n) = path.file_name() {
@@ -1439,8 +1445,11 @@ impl App {
         if to.symlink_metadata().is_ok() && !only_case_changed {
             return self.set_status(tr!("already-exists", name = &text), true);
         }
-        match std::fs::rename(from, &to) {
+        let res = if only_case_changed { std::fs::rename(from, &to) } else { fs_ops::rename_no_replace(from, &to) };
+        match res {
             Ok(()) => {
+                let name = from.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                self.remember_undo(crate::undo::Undo::Steps { what: tr!("undo-what-rename", name = name), steps: vec![fs_ops::Step::Moved(from.to_path_buf(), to.clone())] });
                 for p in &mut self.panes {
                     p.renamed(from, &to); // keeps it in search results under its new name
                 }
@@ -1765,24 +1774,6 @@ impl App {
         self.start_job(JobSpec::Transfer { mv: false, items: vec![(from, to)], policy: ConflictPolicy::Ask });
     }
 
-    /// Ctrl+Z: puts back what the last "Move to trash" took. Nothing is
-    /// overwritten: a file whose place is taken again stays in the trash.
-    pub fn restore_trashed(&mut self) {
-        if self.last_trashed.is_empty() {
-            return self.set_status(tr!("nothing-to-restore"), true);
-        }
-        match restore_from_trash(&self.last_trashed) {
-            Ok(left) => {
-                self.last_trashed.clear();
-                self.reload_all();
-                if !left.is_empty() {
-                    self.modal = Some(Modal::Message { title: tr!("restore-failed-title"), text: left.join("\n") });
-                }
-            }
-            Err(e) => self.set_status(e, true),
-        }
-    }
-
     /// "Checksum": SHA-256 of the file under the cursor, or a check of a SHA256SUMS list.
     pub fn checksum(&mut self, ctx: &egui::Context) {
         let Some(e) = self.cursor_item().filter(|e| !e.is_up()) else { return };
@@ -1807,6 +1798,97 @@ impl App {
         self.set_status(tr!("calculating-checksum"), false);
     }
 
+    /// Moves the cursor in both panes at once, for going down two similar
+    /// folders side by side.
+    pub fn move_both(&mut self, delta: isize) {
+        self.stack_view.focused = false;
+        for p in &mut self.panes {
+            p.move_cursor(delta, false);
+        }
+    }
+
+    /// Another app's "Show in folder" (see `filemanager1.rs`): the folder in
+    /// the active pane, the cursor on the file, and the window brought forward.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn requests_from_other_apps(&mut self, ctx: &egui::Context) {
+        if let Some(s) = self.file_manager_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.file_manager = Some(s);
+            self.file_manager_rx = None;
+        }
+        let asked: Vec<crate::filemanager1::Asked> = self.file_manager.as_ref().map(|s| s.rx.try_iter().collect()).unwrap_or_default();
+        for (r, token) in asked {
+            use crate::filemanager1::Request;
+            let (folder, select, props) = match r {
+                Request::Show { folder, select } => (folder, select, None),
+                Request::Properties(p) => match crate::filemanager1::show_item(&p) {
+                    Some(Request::Show { folder, select }) => (folder, select, Some(p)),
+                    _ => continue,
+                },
+            };
+            // The viewer takes the whole window: back to the panes.
+            self.lister = None;
+            if matches!(self.modal, Some(Modal::Message { .. } | Modal::Properties(_))) {
+                self.modal = None;
+            }
+            let i = self.active;
+            self.stack_view.focused = false;
+            if let Some(name) = select {
+                self.panes[i].want_cursor = Some(name);
+            }
+            self.navigate(i, &folder);
+            if let Some(p) = props.filter(|_| self.modal.is_none()) {
+                self.modal = Some(Modal::Properties(crate::properties::Properties::new(p)));
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            // On Wayland only the asking app's token lets the window come forward;
+            // without one the desktop at most marks it as wanting attention.
+            let activated = !token.is_empty() && self.native_drag.as_ref().is_some_and(|nd| nd.activate(&token));
+            if !activated {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+        }
+    }
+
+    /// Makes Duopane the default file manager (folders opened from other apps,
+    /// their "Show in folder"), remembering the one before.
+    pub fn make_default_file_manager(&mut self) {
+        #[cfg(target_os = "linux")]
+        match crate::filemanager1::make_default() {
+            Ok(before) => {
+                if before.is_some() {
+                    self.state.previous_file_manager = before;
+                    self.dirty = true;
+                }
+                self.set_status(tr!("default-fm-now"), false);
+                // Start answering at once (the check sees the new default).
+                if self.file_manager.is_none() {
+                    self.file_manager_rx = Some(crate::filemanager1::start());
+                }
+            }
+            Err(e) => self.set_status(e, true),
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = ctx;
+            self.set_status(tr!("default-fm-linux-only"), true);
+        }
+    }
+
+    pub fn stop_default_file_manager(&mut self) {
+        #[cfg(target_os = "linux")]
+        match crate::filemanager1::stop_default(self.state.previous_file_manager.as_deref()) {
+            Ok(()) => {
+                self.file_manager = None;
+                self.state.previous_file_manager = None;
+                self.dirty = true;
+                self.set_status(tr!("default-fm-stopped"), false);
+            }
+            Err(e) => self.set_status(e, true),
+        }
+        #[cfg(not(target_os = "linux"))]
+        self.set_status(tr!("default-fm-linux-only"), true);
+    }
+
     /// Alt+Enter.
     pub fn properties(&mut self) {
         if self.refuse_in_archive("doing-properties") {
@@ -1821,7 +1903,7 @@ impl App {
 /// Restores each path from the trash (its most recent copy there). Returns the
 /// ones that couldn't be, with the reason.
 #[cfg(any(target_os = "windows", all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android"))))]
-fn restore_from_trash(paths: &[PathBuf]) -> Result<Vec<String>, String> {
+pub(crate) fn restore_from_trash(paths: &[PathBuf]) -> Result<Vec<String>, String> {
     let items = trash::os_limited::list().map_err(|e| tr!("couldnt-read-trash", error = e.to_string()))?;
     let mut left = Vec::new();
     for (path, item) in pick_restores(items, paths) {
@@ -1841,7 +1923,7 @@ fn restore_from_trash(paths: &[PathBuf]) -> Result<Vec<String>, String> {
 }
 
 #[cfg(not(any(target_os = "windows", all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android")))))]
-fn restore_from_trash(_: &[PathBuf]) -> Result<Vec<String>, String> {
+pub(crate) fn restore_from_trash(_: &[PathBuf]) -> Result<Vec<String>, String> {
     Err(tr!("restore-unsupported"))
 }
 

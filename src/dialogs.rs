@@ -582,6 +582,10 @@ impl App {
                         });
                             ui.end_row();
 
+                            ui.label(tr!("look-tooltips"));
+                            changed |= ui.checkbox(&mut self.settings.tooltips, tr!("look-tooltips-show")).changed();
+                            ui.end_row();
+
                             ui.label(tr!("look-contrast"));
                             ui.add_enabled_ui(self.settings.striped_rows, |ui| {
                                 ui.horizontal(|ui| {

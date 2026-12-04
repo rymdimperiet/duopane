@@ -22,7 +22,7 @@ echo "Building Duopane $VERSION ($ARCH)…"
 cargo build --release
 
 rm -rf "$APPDIR"
-mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/256x256/apps"
+mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/256x256/apps" "$APPDIR/usr/share/metainfo"
 cp target/release/duopane "$APPDIR/usr/bin/"
 cp packaging/AppRun "$APPDIR/AppRun"
 chmod +x "$APPDIR/AppRun"
@@ -30,6 +30,7 @@ cp packaging/duopane.desktop "$APPDIR/duopane.desktop"
 cp packaging/duopane.desktop "$APPDIR/usr/share/applications/"
 cp packaging/duopane.png "$APPDIR/duopane.png"
 cp packaging/duopane.png "$APPDIR/usr/share/icons/hicolor/256x256/apps/"
+cp packaging/io.github.rymdimperiet.duopane.metainfo.xml "$APPDIR/usr/share/metainfo/"
 
 TOOL="${APPIMAGETOOL:-$(command -v appimagetool || true)}"
 if [ -z "$TOOL" ]; then

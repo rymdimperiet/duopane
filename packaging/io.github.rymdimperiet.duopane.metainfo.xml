@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What software centres (Discover, GNOME Software) and package sites show. -->
+<component type="desktop-application">
+  <id>io.github.rymdimperiet.duopane</id>
+  <name>Duopane</name>
+  <summary>Keyboard-driven dual-pane file manager</summary>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.rymdimperiet">
+    <name>rymdimperiet</name>
+  </developer>
+  <launchable type="desktop-id">duopane.desktop</launchable>
+  <provides>
+    <binary>duopane</binary>
+  </provides>
+  <description>
+    <p>
+      Duopane shows two folders side by side and does everything from the
+      keyboard: F-keys for copy, move, view and edit, a command palette, and
+      Go to for jumping to any folder you have visited.
+    </p>
+    <ul>
+      <li>Copies and moves run in the background and never empty a file before the new one is complete</li>
+      <li>Undo for copies, moves, renames and the trash</li>
+      <li>Find files by name or by text inside them, PDFs and Office files included</li>
+      <li>A viewer for text, code, pictures, PDFs, Markdown, sound and video</li>
+      <li>Archives opened like folders; batch rename; folder comparison</li>
+      <li>SFTP servers and Windows shares from the drive menu</li>
+      <li>Works with screen readers</li>
+    </ul>
+  </description>
+  <categories>
+    <category>System</category>
+    <category>FileTools</category>
+    <category>FileManager</category>
+  </categories>
+  <keywords>
+    <keyword>files</keyword>
+    <keyword>folders</keyword>
+    <keyword>commander</keyword>
+    <keyword>dual-pane</keyword>
+  </keywords>
+  <url type="homepage">https://github.com/rymdimperiet/duopane</url>
+  <url type="bugtracker">https://github.com/rymdimperiet/duopane/issues</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Two folders side by side</caption>
+      <image>https://raw.githubusercontent.com/rymdimperiet/duopane/main/docs/screenshot.png</image>
+    </screenshot>
+  </screenshots>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.5.5" date="2026-11-28"/>
+    <release version="0.5.4" date="2026-11-28"/>
+    <release version="0.5.3" date="2026-11-27"/>
+  </releases>
+</component>

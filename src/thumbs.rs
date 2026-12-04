@@ -167,10 +167,28 @@ impl Drop for Strip {
     }
 }
 
-/// A thumbnail of the picture at `p`, at most `MADE` pixels on its longer side.
+/// A thumbnail of the picture at `p`, at most `MADE` pixels high: the shared
+/// one other programs made if it's current (see `thumb_cache.rs`), otherwise
+/// made here and shared in turn.
 fn make(p: &Path) -> Option<ColorImage> {
-    let img = image::ImageReader::open(p).ok()?.with_guessed_format().ok()?.decode().ok()?;
-    let small = img.thumbnail(MADE * 3 / 2, MADE).to_rgba8();
+    let cache = crate::thumb_cache::base();
+    let shared = match &cache {
+        Some(c) => crate::thumb_cache::read(c, p),
+        None => None,
+    };
+    let shared = match shared {
+        Some(t) => t,
+        None => {
+            let img = image::ImageReader::open(p).ok()?.with_guessed_format().ok()?.decode().ok()?;
+            let side = crate::thumb_cache::SIDE;
+            let t = if img.width() > side || img.height() > side { img.thumbnail(side, side) } else { img }.to_rgba8();
+            if let Some(c) = &cache {
+                crate::thumb_cache::write(c, p, &t);
+            }
+            t
+        }
+    };
+    let small = image::DynamicImage::ImageRgba8(shared).thumbnail(MADE * 3 / 2, MADE).to_rgba8();
     Some(ColorImage::from_rgba_unmultiplied([small.width() as usize, small.height() as usize], small.as_raw()))
 }
 

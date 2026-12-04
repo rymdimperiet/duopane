@@ -137,19 +137,6 @@ impl Drop for FolderSizes {
     }
 }
 
-/// Like `fs_ops::tree_size`, but gives up once `stop` is set.
-fn count_size(p: &Path, stop: &AtomicBool) -> u64 {
-    if stop.load(AtomicOrdering::Relaxed) {
-        return 0;
-    }
-    match fs::symlink_metadata(p) {
-        Ok(m) if m.is_dir() => fs::read_dir(p).map(|rd| rd.flatten().map(|e| count_size(&e.path(), stop)).sum()).unwrap_or(0),
-        Ok(m) if m.file_type().is_symlink() => 0,
-        Ok(m) => m.len(),
-        Err(_) => 0,
-    }
-}
-
 /// Search results shown in a pane like a folder.
 pub struct ResultSet {
     /// What was searched for, and where (shown in the path bar).
@@ -838,7 +825,7 @@ impl Pane {
         let (tx, stop) = (fs_.tx.clone(), fs_.stop.clone());
         std::thread::spawn(move || {
             for p in new {
-                let n = count_size(&p, &stop);
+                let n = crate::fs_ops::tree_size_until(&p, &stop);
                 if stop.load(AtomicOrdering::Relaxed) || tx.send((p, n)).is_err() {
                     return;
                 }

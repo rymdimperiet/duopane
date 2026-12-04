@@ -135,7 +135,8 @@ pub struct App {
     pub(crate) bindings: HashMap<Shortcut, CmdRef>,
     pub(crate) modal: Option<Modal>,
     pub(crate) job: Option<JobHandle>,
-    pub(crate) queue: VecDeque<JobSpec>,
+    /// Jobs waiting their turn; an undo's carries what it says when done.
+    pub(crate) queue: VecDeque<(JobSpec, Option<(u64, String)>)>,
     pub(crate) status: Option<Status>,
     pub(crate) quick: String,
     pub(crate) quick_at: Instant,
@@ -149,19 +150,24 @@ pub struct App {
     /// A newer release, once known (shown in the key bar and the About box).
     pub(crate) update: Option<crate::update::Release>,
     update_rx: Option<std::sync::mpsc::Receiver<Option<crate::update::Release>>>,
-    /// What the last "Move to trash" took, for Ctrl+Z.
-    pub(crate) last_trashed: Vec<PathBuf>,
+    /// What Ctrl+Z can take back, and what Ctrl+Shift+Z can do again, the latest last.
+    pub(crate) undo: Vec<crate::undo::Entry>,
+    pub(crate) redo: Vec<crate::undo::Entry>,
     /// A checksum being worked out, and how to stop it.
     pub(crate) checksum: Option<(mpsc::Receiver<crate::checksum::Report>, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
     /// The F3 viewer, when open (it takes over the window).
     pub(crate) lister: Option<crate::lister::Lister>,
-    /// The last batch rename: folder and (new name, old name) pairs, for undo.
-    pub(crate) last_batch: Option<(PathBuf, Vec<(String, String)>)>,
     /// Where the two panes were drawn last frame (the status note floats over it).
     pub(crate) panes_rect: Option<egui::Rect>,
     /// Drags out of the window into other apps (Wayland only; see `native_drag.rs`).
     #[cfg(target_os = "linux")]
     pub(crate) native_drag: Option<crate::native_drag::NativeDrag>,
+    /// Answering other apps' "Show in folder" (see `filemanager1.rs`), and the
+    /// answer to whether it should, while that's being found out.
+    #[cfg(target_os = "linux")]
+    pub(crate) file_manager: Option<crate::filemanager1::Service>,
+    #[cfg(target_os = "linux")]
+    pub(crate) file_manager_rx: Option<mpsc::Receiver<crate::filemanager1::Service>>,
     /// Files copied or cut with Ctrl+C / Ctrl+X (also put on the system clipboard
     /// where possible; this copy serves pasting where it isn't).
     pub(crate) clip: Option<Clip>,
@@ -177,6 +183,8 @@ pub struct App {
     pub(crate) stack_copying: std::collections::HashSet<PathBuf>,
     /// Tab presses kept from egui's own focus handling (see `raw_input_hook`).
     held_keys: Vec<Event>,
+    /// Ctrl+Shift+wheel turned so far, in rows not yet moved (touchpads send little bits).
+    wheel_both: f32,
     /// What was last searched for (Ctrl+F starts with it).
     pub(crate) last_search: String,
     /// A drag of ours is in the desktop's hands (see `hand_drag_to_desktop`).
@@ -218,9 +226,12 @@ impl App {
 
         let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
         let abs = |p: &PathBuf| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone());
+        // A file to start at (`duopane ~/Downloads/a.pdf`): its folder, with the cursor on it.
+        let start_at = args.first().map(abs).filter(|p| p.is_file());
         let left = args
             .first()
             .map(abs)
+            .map(|p| if p.is_file() { p.parent().map(Path::to_path_buf).unwrap_or(p) } else { p })
             .or_else(|| state.left_path.clone())
             .or_else(|| std::env::current_dir().ok())
             .unwrap_or_else(|| home.clone());
@@ -231,6 +242,9 @@ impl App {
             Pane::new(&right, settings.show_hidden, settings.show_dotdot, state.right_sort, state.right_ascending),
         ];
         let mut panes = panes;
+        if let Some(name) = start_at.as_ref().and_then(|p| p.file_name()) {
+            panes[0].set_cursor_to_name(&name.to_string_lossy());
+        }
         for (p, then) in panes.iter_mut().zip([state.left_then, state.right_then]) {
             if then.is_some_and(|(k, _)| k != p.sort) {
                 p.then = then;
@@ -246,7 +260,11 @@ impl App {
             settings_merged: false,
             commands: commands::builtin(),
             bindings: HashMap::new(),
-            modal: first_run.then_some(Modal::Welcome),
+            modal: if first_run {
+                Some(Modal::Welcome)
+            } else {
+                crate::crash::since_last_time().map(|log| Modal::Message { title: tr!("crash-title"), text: tr!("crash-text", path = tilde(&log)) })
+            },
             job: None,
             queue: VecDeque::new(),
             status: None,
@@ -260,14 +278,20 @@ impl App {
             mount_job: None,
             update: None,
             update_rx: None,
-            last_trashed: Vec::new(),
+            undo: Vec::new(),
+            redo: Vec::new(),
             checksum: None,
             lister: None,
-            last_batch: None,
             panes_rect: None,
             #[cfg(target_os = "linux")]
             native_drag: native_drag(cc),
+            #[cfg(target_os = "linux")]
+            file_manager: None,
+            #[cfg(target_os = "linux")]
+            // Started in main(), before the window (see filemanager1::start).
+            file_manager_rx: None,
             held_keys: Vec::new(),
+            wheel_both: 0.0,
             last_search: String::new(),
             quick_view: None,
             stack_view: Default::default(),
@@ -413,14 +437,30 @@ impl App {
     }
 
     pub(crate) fn start_job(&mut self, spec: JobSpec) {
-        if let JobSpec::Delete { paths, permanent: false } = &spec {
-            self.last_trashed = paths.clone();
-        }
+        self.queue_job(spec, None);
+    }
+
+    /// A job that's part of undo or redo entry `id`: its steps go to that
+    /// entry, and it says `done` when it ends.
+    pub(crate) fn start_undo_job(&mut self, spec: JobSpec, id: u64, done: String) {
+        self.queue_job(spec, Some((id, done)));
+    }
+
+    fn queue_job(&mut self, spec: JobSpec, undoing: Option<(u64, String)>) {
         if self.job.is_some() {
-            self.queue.push_back(spec);
+            self.queue.push_back((spec, undoing));
         } else {
-            self.job = Some(fs_ops::start(spec));
+            self.job = Some(Self::begin(spec, undoing));
         }
+    }
+
+    fn begin(spec: JobSpec, undoing: Option<(u64, String)>) -> fs_ops::JobHandle {
+        let mut h = fs_ops::start(spec);
+        if let Some((id, done)) = undoing {
+            h.undoing = Some(id);
+            h.done_label = done;
+        }
+        h
     }
 
     pub(crate) fn resolve_input_path(&self, text: &str) -> PathBuf {
@@ -482,6 +522,11 @@ impl App {
                 let label = std::mem::take(&mut job.done_label);
                 let moved = std::mem::take(&mut job.moved);
                 let (sources, copied) = (std::mem::take(&mut job.sources), std::mem::take(&mut job.copied));
+                let steps = std::mem::take(&mut job.steps);
+                match job.undoing {
+                    Some(id) => self.add_undo_steps(id, steps),
+                    None => self.remember_undo(crate::undo::Undo::Steps { what: label.clone(), steps }),
+                }
                 self.job = None;
                 // Its part files are all renamed or removed by now.
                 fs_ops::clear_journal();
@@ -504,8 +549,8 @@ impl App {
                     self.modal = None; // the job ended (e.g. cancelled) while asking
                 }
                 self.reload_all();
-                if let Some(next) = self.queue.pop_front() {
-                    self.job = Some(fs_ops::start(next));
+                if let Some((next, undoing)) = self.queue.pop_front() {
+                    self.job = Some(Self::begin(next, undoing));
                 }
             }
         }
@@ -954,6 +999,28 @@ impl eframe::App for App {
             let (tabs, rest) = std::mem::take(&mut raw.events).into_iter().partition(|e| matches!(e, Event::Key { key: Key::Tab, .. }));
             raw.events = rest;
             self.held_keys = tabs;
+            // Ctrl+Shift+wheel: both panes together, as Ctrl+Shift+arrows. Taken
+            // out before egui, which would zoom on Ctrl+wheel.
+            let row = theme::row_height(self.settings.font_size);
+            let page = self.panes[self.active].view_height.max(row);
+            raw.events.retain(|e| match e {
+                Event::MouseWheel { unit, delta, modifiers, .. } if modifiers.ctrl && modifiers.shift => {
+                    // Some systems turn Shift+wheel into sideways scrolling.
+                    let d = if delta.y != 0.0 { delta.y } else { delta.x };
+                    self.wheel_both -= match unit {
+                        egui::MouseWheelUnit::Line => d * 3.0,
+                        egui::MouseWheelUnit::Point => d / row,
+                        egui::MouseWheelUnit::Page => d * page / row,
+                    };
+                    false
+                }
+                _ => true,
+            });
+            let rows = self.wheel_both.trunc();
+            if rows != 0.0 {
+                self.wheel_both -= rows;
+                self.move_both(rows as isize);
+            }
         }
         #[cfg(target_os = "linux")]
         if let Some(nd) = &self.native_drag {
@@ -977,6 +1044,8 @@ impl eframe::App for App {
         // Pictures in the viewer are scaled to what the graphics card can hold.
         crate::lister_load::set_max_texture_side(ctx.input(|i| i.max_texture_side));
         self.poll_background();
+        #[cfg(target_os = "linux")]
+        self.requests_from_other_apps(ctx);
         if self.lister.is_some() {
             self.lister_frame(root);
             self.update_title(ctx);

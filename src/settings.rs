@@ -99,6 +99,8 @@ pub struct Settings {
     pub show_dotdot: bool,
     /// A frame in the selection colour round the cursor bar on a selected item.
     pub cursor_frame: bool,
+    /// Tooltips when the mouse rests on something (off for keyboard-only use).
+    pub tooltips: bool,
     /// Where Å, Ä, Ö and the like go when sorting by name: "Plain", "Swedish" or
     /// "Danish". None: follow the system's language.
     pub sort_language: Option<crate::pane::Collation>,
@@ -154,6 +156,7 @@ impl Default for Settings {
             show_key_bar: true,
             show_dotdot: true,
             cursor_frame: true,
+            tooltips: true,
             sort_language: None,
             confirm_delete: true,
             editor: String::new(),
