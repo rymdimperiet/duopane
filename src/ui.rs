@@ -379,19 +379,12 @@ fn pane_ui(ui: &mut egui::Ui, pane: &mut Pane, idx: usize, active: bool, keys: b
             .auto_shrink([false, false])
             .max_height(list_h)
             .min_scrolled_height(list_h);
-        if pane.scroll_to_cursor {
+        if pane.scroll_to_cursor || pane.scroll_to.is_some() {
             // Scroll just enough to keep the cursor row visible.
-            let top = pane.cursor as f32 * row_h;
-            let bottom = top + row_h;
-            let vh = pane.view_height.max(row_h);
-            let mut off = pane.scroll_offset;
-            if top < off {
-                off = top;
-            } else if bottom > off + vh {
-                off = bottom - vh;
-            }
+            let off = if pane.scroll_to_cursor { pane.offset_showing_cursor(row_h) } else { pane.scroll_to.unwrap_or_default() };
             area = area.vertical_scroll_offset(off.max(0.0));
             pane.scroll_to_cursor = false;
+            pane.scroll_to = None;
         }
         let out = area.show_rows(ui, row_h, n.max(1), |ui, range| {
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
@@ -411,6 +404,7 @@ fn pane_ui(ui: &mut egui::Ui, pane: &mut Pane, idx: usize, active: bool, keys: b
         });
         pane.scroll_offset = out.state.clamped_offset().y;
         pane.view_height = out.inner_rect.height();
+        pane.list_rect = Some(out.inner_rect);
 
         // --- footer ---
         ui.add_space(gap);

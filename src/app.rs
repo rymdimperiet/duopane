@@ -183,8 +183,12 @@ pub struct App {
     pub(crate) stack_copying: std::collections::HashSet<PathBuf>,
     /// Tab presses kept from egui's own focus handling (see `raw_input_hook`).
     held_keys: Vec<Event>,
-    /// Ctrl+Shift+wheel turned so far, in rows not yet moved (touchpads send little bits).
-    wheel_both: f32,
+    /// Until when (egui time) the panes scroll together: a little after the
+    /// last Ctrl+Shift scroll, so the end of a wheel turn, after Ctrl or Shift
+    /// has come up, still moves both, and the rows are kept lined up.
+    pub(crate) linked_until: f64,
+    /// Wheel turned so far that hasn't made a whole row yet (touchpads).
+    wheel_rows: f32,
     /// What was last searched for (Ctrl+F starts with it).
     pub(crate) last_search: String,
     /// A drag of ours is in the desktop's hands (see `hand_drag_to_desktop`).
@@ -291,7 +295,8 @@ impl App {
             // Started in main(), before the window (see filemanager1::start).
             file_manager_rx: None,
             held_keys: Vec::new(),
-            wheel_both: 0.0,
+            linked_until: 0.0,
+            wheel_rows: 0.0,
             last_search: String::new(),
             quick_view: None,
             stack_view: Default::default(),
@@ -999,27 +1004,51 @@ impl eframe::App for App {
             let (tabs, rest) = std::mem::take(&mut raw.events).into_iter().partition(|e| matches!(e, Event::Key { key: Key::Tab, .. }));
             raw.events = rest;
             self.held_keys = tabs;
-            // Ctrl+Shift+wheel: both panes together, as Ctrl+Shift+arrows. Taken
-            // out before egui, which would zoom on Ctrl+wheel.
+            // The wheel scrolls the lists by whole rows, `wheel_rows` a notch
+            // (touchpads, a row for each row's height moved), so rows always start at the top
+            // and the two panes' rows stay in line. With Ctrl+Shift, both
+            // lists together; taken out before egui, which would zoom on Ctrl+wheel.
             let row = theme::row_height(self.settings.font_size);
-            let page = self.panes[self.active].view_height.max(row);
+            let now = raw.time.unwrap_or_else(|| ctx.input(|i| i.time));
+            let linked = now < self.linked_until;
+            let pointer = ctx.input(|i| i.pointer.hover_pos());
+            let over = pointer.and_then(|p| (0..2).find(|&i| self.panes[i].list_rect.is_some_and(|r| r.contains(p))));
+            let (mut both, mut one) = (false, None);
+            let mut rows = self.wheel_rows;
+            let per_notch = self.settings.wheel_rows.clamp(1, 50) as f32;
             raw.events.retain(|e| match e {
-                Event::MouseWheel { unit, delta, modifiers, .. } if modifiers.ctrl && modifiers.shift => {
-                    // Some systems turn Shift+wheel into sideways scrolling.
-                    let d = if delta.y != 0.0 { delta.y } else { delta.x };
-                    self.wheel_both -= match unit {
-                        egui::MouseWheelUnit::Line => d * 3.0,
-                        egui::MouseWheelUnit::Point => d / row,
-                        egui::MouseWheelUnit::Page => d * page / row,
+                Event::MouseWheel { unit, delta, modifiers, .. } => {
+                    let together = linked || (modifiers.ctrl && modifiers.shift);
+                    let (Some(i), false) = (over, modifiers.any()) else {
+                        if !together {
+                            return true;
+                        }
+                        both = true;
+                        rows -= wheel_rows(*unit, *delta, row, per_notch, self.panes[self.active].view_height);
+                        return false;
                     };
+                    if together {
+                        both = true;
+                    } else {
+                        one = Some(i);
+                    }
+                    rows -= wheel_rows(*unit, *delta, row, per_notch, self.panes[i].view_height);
                     false
                 }
                 _ => true,
             });
-            let rows = self.wheel_both.trunc();
-            if rows != 0.0 {
-                self.wheel_both -= rows;
-                self.move_both(rows as isize);
+            let whole = rows.trunc();
+            self.wheel_rows = rows - whole;
+            if whole != 0.0 {
+                if both {
+                    for p in &mut self.panes {
+                        p.scroll_rows(whole, row);
+                    }
+                    self.line_up_rows(row);
+                    self.linked_until = now + 0.5;
+                } else if let Some(i) = one {
+                    self.panes[i].scroll_rows(whole, row);
+                }
             }
         }
         #[cfg(target_os = "linux")]
@@ -1044,6 +1073,17 @@ impl eframe::App for App {
         // Pictures in the viewer are scaled to what the graphics card can hold.
         crate::lister_load::set_max_texture_side(ctx.input(|i| i.max_texture_side));
         self.poll_background();
+        // Set again as each list is drawn (a pane showing Quick view has none).
+        for p in &mut self.panes {
+            p.list_rect = None;
+        }
+        // Just after scrolling both panes, rows that drifted apart (egui still
+        // easing out an earlier wheel turn) are lined up again.
+        let now = ctx.input(|i| i.time);
+        if now < self.linked_until + 0.3 {
+            self.line_up_rows(theme::row_height(self.settings.font_size));
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
         #[cfg(target_os = "linux")]
         self.requests_from_other_apps(ctx);
         if self.lister.is_some() {
@@ -1210,3 +1250,14 @@ pub fn describe(paths: &[PathBuf]) -> String {
     }
 }
 
+
+/// How many rows a wheel event scrolls: `per_notch` for each notch.
+fn wheel_rows(unit: egui::MouseWheelUnit, delta: egui::Vec2, row: f32, per_notch: f32, page: f32) -> f32 {
+    // Some systems turn Shift+wheel into sideways scrolling.
+    let d = if delta.y != 0.0 { delta.y } else { delta.x };
+    match unit {
+        egui::MouseWheelUnit::Line => d * per_notch,
+        egui::MouseWheelUnit::Point => d / row,
+        egui::MouseWheelUnit::Page => (d * page / row).trunc(),
+    }
+}

@@ -44,7 +44,7 @@ Shift or Ctrl for the rest). The main ones:
 | Alt+F5 / Alt+F9 | Pack / unpack |
 | Alt+F1 / Alt+F2 | Drives and places, left / right |
 | Ctrl+↓ | Add to the stack |
-| Ctrl+Shift+↑ / ↓ | Move in both panes at once (or Ctrl+Shift+wheel) |
+| Ctrl+Shift+↑ / ↓ | Move, the other pane scrolling along (Ctrl+Shift+wheel scrolls both) |
 | Shift+F2 | Compare folders |
 | F12 | Appearance |
 
@@ -141,6 +141,7 @@ Everything else is in the file:
 - Custom commands get `{path}`, `{dir}`, `{other}` and `{selected}`, quoted.
 - Lister plugins print text or a PNG/JPEG (`"output": "image"`).
 - Colour keys are listed in `src/theme.rs`.
+- `"wheel_rows": 3` is how many rows a notch of the mouse wheel scrolls.
 - `"check_for_updates": false` stops the daily check for a new release on GitHub.
   Nothing is downloaded automatically.
 - What Duopane remembers by itself (open folders, sorting, pane sizes, the

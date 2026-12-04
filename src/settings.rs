@@ -84,6 +84,8 @@ pub struct Settings {
     pub lister_wrap: bool,
     /// Lister: the other pictures in the folder along the top (T).
     pub lister_strip: bool,
+    /// Rows the file lists scroll for a notch of the mouse wheel.
+    pub wheel_rows: u32,
     /// Alternate the brightness of rows in the file lists.
     pub striped_rows: bool,
     /// Colour files by kind (pictures, music, archives…).
@@ -149,6 +151,7 @@ impl Default for Settings {
             mono_font_weight: 400,
             lister_wrap: false,
             lister_strip: true,
+            wheel_rows: 3,
             striped_rows: true,
             color_file_types: true,
             file_type_colors: Vec::new(),

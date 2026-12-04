@@ -89,7 +89,12 @@ pub struct Pane {
     /// Where the cursor row was drawn last frame (None when scrolled out of view).
     pub cursor_rect: Option<eframe::egui::Rect>,
     pub scroll_offset: f32,
+    /// Scroll here next frame (both panes together: see `App::move_both`).
+    pub scroll_to: Option<f32>,
     pub view_height: f32,
+    /// Where the list was drawn last frame (None when it wasn't): the wheel
+    /// over it scrolls it (see `App::raw_input_hook`).
+    pub list_rect: Option<eframe::egui::Rect>,
     /// How far each folder was scrolled when we left it, so coming back up shows
     /// it as it was (the folder we came out of stays on the same row).
     scroll_memory: HashMap<PathBuf, f32>,
@@ -190,6 +195,8 @@ impl Pane {
             scroll_to_cursor: true,
             cursor_rect: None,
             scroll_offset: 0.0,
+            scroll_to: None,
+            list_rect: None,
             view_height: 400.0,
             scroll_memory: HashMap::new(),
             editing_path: None,
@@ -650,6 +657,56 @@ impl Pane {
         if let Some(i) = self.entries.iter().position(|e| e.name == name) {
             self.set_cursor(i);
         }
+    }
+
+    /// How far the list scrolls at most, with rows `row_h` high.
+    pub fn max_offset(&self, row_h: f32) -> f32 {
+        (self.entries.len() as f32 * row_h - self.view_height).max(0.0)
+    }
+
+    /// The scroll position that shows the cursor row whole, moving as little as can be.
+    pub fn offset_showing_cursor(&self, row_h: f32) -> f32 {
+        let top = self.cursor as f32 * row_h;
+        let bottom = top + row_h;
+        let vh = self.view_height.max(row_h);
+        let off = self.scroll_to.unwrap_or(self.scroll_offset);
+        if top < off {
+            top
+        } else if bottom > off + vh {
+            // Whole rows, so rows start at the top as with the wheel (the last
+            // one showing may be cut off); at the end, the end.
+            (((bottom - vh) / row_h).ceil() * row_h).min(self.max_offset(row_h).max(top))
+        } else {
+            off
+        }
+    }
+
+    /// Scrolls by whole rows, from the nearest row start. A cursor that would
+    /// go out of view is carried along at the edge, so the keys go on from
+    /// what's on screen (and Enter never opens something out of sight).
+    pub fn scroll_rows(&mut self, rows: f32, row_h: f32) {
+        let from = self.scroll_to.unwrap_or(self.scroll_offset);
+        let to = (((from / row_h).round() + rows) * row_h).clamp(0.0, self.max_offset(row_h));
+        self.scroll_to = Some(to);
+        self.keep_cursor_in_view(row_h);
+    }
+
+    /// Moves the cursor to the nearest row that shows whole, where the list
+    /// is (about to be) scrolled to, if it's out of view.
+    pub fn keep_cursor_in_view(&mut self, row_h: f32) {
+        if self.entries.is_empty() {
+            return;
+        }
+        let at = self.scroll_to.unwrap_or(self.scroll_offset);
+        let first = (at / row_h).ceil() as usize;
+        let last = (((at + self.view_height) / row_h).floor() as usize).saturating_sub(1).max(first);
+        self.cursor = self.cursor.clamp(first, last).min(self.entries.len() - 1);
+    }
+
+    /// Scrolls by `by` points from where it is (or is about to be), within the list.
+    pub fn scroll_by(&mut self, by: f32, row_h: f32) {
+        let from = self.scroll_to.unwrap_or(self.scroll_offset);
+        self.scroll_to = Some((from + by).clamp(0.0, self.max_offset(row_h)));
     }
 
     /// Moves the cursor. With `extend`, the rows passed over get the opposite
@@ -1573,6 +1630,43 @@ mod tests {
             assert!(t.elapsed() < Duration::from_secs(5), "folder never finished loading");
             std::thread::sleep(Duration::from_millis(2));
         }
+    }
+
+    /// The scroll helpers behind moving both panes together.
+    #[test]
+    fn scrolling_follows_the_cursor_and_stays_in_the_list() {
+        let dir = std::env::temp_dir().join(format!("duopane-scroll-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        for i in 0..20 {
+            fs::write(dir.join(format!("f{i:02}")), b"").unwrap();
+        }
+        let mut p = Pane::new(&dir, false, false, SortKey::Name, true);
+        let row = 10.0;
+        p.view_height = 50.0; // five rows show
+        assert_eq!(p.max_offset(row), 150.0);
+        assert_eq!(p.offset_showing_cursor(row), 0.0, "first row already shows");
+        p.move_cursor(7, false);
+        assert_eq!(p.offset_showing_cursor(row), 30.0, "just enough for row 7 to show whole");
+        p.view_height = 45.0; // four and a half
+        assert_eq!(p.offset_showing_cursor(row), 40.0, "whole rows: row 4 at the top");
+        p.view_height = 50.0;
+        p.scroll_by(30.0, row);
+        p.scroll_by(30.0, row);
+        assert_eq!(p.scroll_to, Some(60.0), "adds to where it's about to be");
+        p.scroll_by(1000.0, row);
+        assert_eq!(p.scroll_to, Some(150.0));
+        p.scroll_by(-1000.0, row);
+        assert_eq!(p.scroll_to, Some(0.0));
+        p.scroll_to = Some(23.0);
+        p.scroll_rows(2.0, row);
+        assert_eq!(p.scroll_to, Some(40.0), "from the nearest row start");
+        assert_eq!(p.cursor, 7, "still in view: stays");
+        p.scroll_rows(6.0, row);
+        assert_eq!((p.scroll_to, p.cursor), (Some(100.0), 10), "carried along at the top");
+        p.scroll_rows(-9.0, row);
+        assert_eq!((p.scroll_to, p.cursor), (Some(10.0), 5), "and at the bottom");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

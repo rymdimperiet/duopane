@@ -1798,12 +1798,36 @@ impl App {
         self.set_status(tr!("calculating-checksum"), false);
     }
 
-    /// Moves the cursor in both panes at once, for going down two similar
-    /// folders side by side.
+    /// Moves the cursor in the active pane, and the other pane's list scrolls
+    /// along by as much as this one does (its cursor carried along at the
+    /// edge): for going down two similar folders side by side.
     pub fn move_both(&mut self, delta: isize) {
         self.stack_view.focused = false;
-        for p in &mut self.panes {
-            p.move_cursor(delta, false);
+        let row = crate::theme::row_height(self.settings.font_size);
+        let (a, o) = (self.active, 1 - self.active);
+        let before = self.panes[a].scroll_to.unwrap_or(self.panes[a].scroll_offset);
+        self.panes[a].move_cursor(delta, false);
+        let after = self.panes[a].offset_showing_cursor(row);
+        self.panes[a].scroll_by(after - before, row);
+        self.panes[a].scroll_to_cursor = false;
+        self.panes[o].scroll_by(after - before, row);
+        self.line_up_rows(row);
+        self.panes[o].keep_cursor_in_view(row);
+    }
+
+    /// Scrolls the other pane to the nearest place where its rows line up
+    /// with the active pane's: keeping the cursor row whole can leave a list
+    /// part of a row down, and the two would drift apart.
+    pub(crate) fn line_up_rows(&mut self, row: f32) {
+        let (a, o) = (self.active, 1 - self.active);
+        let lead = self.panes[a].scroll_to.unwrap_or(self.panes[a].scroll_offset);
+        let p = &mut self.panes[o];
+        let at = p.scroll_to.unwrap_or(p.scroll_offset);
+        let part = lead.rem_euclid(row);
+        let lined = (((at - part) / row).round() * row + part).clamp(0.0, p.max_offset(row));
+        // Only when off: setting it also stops any scrolling egui has under way.
+        if (lined - at).abs() > 0.5 {
+            p.scroll_to = Some(lined);
         }
     }
 
