@@ -73,8 +73,10 @@ impl App {
         self.key_row(ui, entries, empty);
     }
 
-    /// One line of key + button pairs, always the same height. Pairs that don't fit
-    /// are left out and "…" shows there are more (widen the window to see them).
+    /// One line of key + button pairs, always the same height. When they don't
+    /// all fit, every key stays and they shrink together (see `fit_keys`); only
+    /// when even the bare keys don't fit are the last ones left out, and "…"
+    /// shows there are more.
     fn key_row(&mut self, ui: &mut egui::Ui, entries: Vec<(String, String, Action)>, empty: Option<String>) {
         let th = theme::c();
         let small = egui::TextStyle::Small.resolve(ui.style());
@@ -94,19 +96,16 @@ impl App {
             if let Some(msg) = empty {
                 ui.label(egui::RichText::new(msg).color(th.dim).small());
             } else {
-                let n = entries.len();
-                for (i, (k, label, action)) in entries.into_iter().enumerate() {
-                    let w = width(ui, &k, &small) + width(ui, &label, &body) + pad + gap * 3.0 + 8.0;
-                    let reserve = if i + 1 < n { more_w } else { 0.0 } + update_w;
-                    if w + reserve > ui.available_width() {
-                        ui.label(egui::RichText::new("…").color(th.dim));
-                        break;
-                    }
-                    ui.label(egui::RichText::new(k).color(th.dim).small());
-                    if ui.add(egui::Button::new(label).small()).clicked() {
+                let keys: Vec<f32> = entries.iter().map(|(k, ..)| width(ui, k, &small)).collect();
+                let labels: Vec<f32> = entries.iter().map(|(_, l, _)| width(ui, l, &body)).collect();
+                // A label cut to fewer than two letters says nothing.
+                let min_label = width(ui, "Ab…", &body);
+                let fit = fit_keys(ui.available_width() - update_w, &keys, &labels, KeySizes { pad, gap, min_label, more: more_w });
+                let pairs: Vec<(&str, &str)> = entries.iter().map(|(k, l, _)| (k.as_str(), l.as_str())).collect();
+                if let Some(i) = draw_keys(ui, &pairs, &labels, fit) {
+                    if let Some((.., action)) = entries.into_iter().nth(i) {
                         self.actions.push(action);
                     }
-                    ui.add_space(8.0);
                 }
             }
             if let Some((text, url)) = &update {
@@ -773,6 +772,129 @@ fn row_ui(
 }
 
 /// The size of a line of text (a small button is exactly this tall).
+/// Sizes `fit_keys` works with: a button's padding, the gap between items, the
+/// narrowest a label may be cut to, and the room for "…".
+#[derive(Clone, Copy)]
+struct KeySizes {
+    pad: f32,
+    gap: f32,
+    min_label: f32,
+    more: f32,
+}
+
+/// The compact key bar: button padding (each side) and gap between items.
+const COMPACT_PAD: f32 = 3.0;
+const COMPACT_GAP: f32 = 3.0;
+
+/// How the key bar fits its width.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum KeyFit {
+    /// Key and label pairs, with `space` after each, labels cut to `max_label`
+    /// (infinite when none needs cutting); `compact`: with less padding and gaps.
+    Labels { space: f32, max_label: f32, compact: bool },
+    /// Only the keys, as buttons (the label shows on hover); the first `shown`
+    /// of them, the rest behind "…".
+    KeysOnly { shown: usize },
+}
+
+/// Shrinks the key bar step by step so every key stays: first the spacing
+/// between pairs, then the padding in the buttons and the gaps, then the
+/// labels (the longest cut first, so short ones stay whole), and only then do
+/// the labels go and the keys become the buttons. `keys` and `labels` are the
+/// widths of the key names (small text) and the labels.
+fn fit_keys(avail: f32, keys: &[f32], labels: &[f32], sz: KeySizes) -> KeyFit {
+    for (space, compact) in [(8.0, false), (2.0, false), (2.0, true)] {
+        if labels_width(keys, labels, f32::INFINITY, space, compact, sz) <= avail {
+            return KeyFit::Labels { space, max_label: f32::INFINITY, compact };
+        }
+    }
+    // The widest every label may be so they all fit: shorter ones keep their width.
+    let fits = |cap: f32| labels_width(keys, labels, cap, 2.0, true, sz) <= avail;
+    let (mut lo, mut hi) = (0.0f32, labels.iter().cloned().fold(0.0, f32::max));
+    for _ in 0..24 {
+        let mid = (lo + hi) / 2.0;
+        if fits(mid) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    if fits(lo) && lo >= sz.min_label {
+        return KeyFit::Labels { space: 2.0, max_label: lo, compact: true };
+    }
+    let shown = (0..=keys.len()).rev().find(|&n| keys_width(&keys[..n]) + if n < keys.len() { sz.more } else { 0.0 } <= avail).unwrap_or(0);
+    KeyFit::KeysOnly { shown }
+}
+
+/// How wide `draw_keys` draws the pairs: each is key, gap, button (label and
+/// padding), with `space` and a gap between pairs. Labels wider than `cap` are cut to it.
+fn labels_width(keys: &[f32], labels: &[f32], cap: f32, space: f32, compact: bool, sz: KeySizes) -> f32 {
+    let (pad, gap) = if compact { (COMPACT_PAD * 2.0, COMPACT_GAP) } else { (sz.pad, sz.gap) };
+    let n = keys.len() as f32;
+    let each: f32 = keys.iter().zip(labels).map(|(k, l)| k + l.min(cap) + pad + gap).sum();
+    each + (n - 1.0).max(0.0) * (gap + space)
+}
+
+/// How wide `draw_keys` draws bare keys: buttons, with a gap and 2 points between.
+fn keys_width(keys: &[f32]) -> f32 {
+    let n = keys.len() as f32;
+    keys.iter().map(|k| k + COMPACT_PAD * 2.0).sum::<f32>() + (n - 1.0).max(0.0) * (COMPACT_GAP + 2.0)
+}
+
+/// Draws the key bar's key and label pairs as `fit` says (`labels`: the
+/// labels' widths); returns which one was clicked.
+fn draw_keys(ui: &mut egui::Ui, pairs: &[(&str, &str)], labels: &[f32], fit: KeyFit) -> Option<usize> {
+    let th = theme::c();
+    let body = egui::TextStyle::Body.resolve(ui.style());
+    if !matches!(fit, KeyFit::Labels { compact: false, .. }) {
+        ui.spacing_mut().button_padding.x = COMPACT_PAD;
+        ui.spacing_mut().item_spacing.x = COMPACT_GAP;
+    }
+    let mut clicked = None;
+    for (i, &(k, label)) in pairs.iter().enumerate() {
+        let r = match fit {
+            KeyFit::Labels { space, max_label, .. } => {
+                if i > 0 {
+                    ui.add_space(space);
+                }
+                ui.label(egui::RichText::new(k).color(th.dim).small());
+                let shown = if labels[i] > max_label { elide(ui, label, &body, max_label) } else { label.to_string() };
+                let cut = shown != label;
+                let r = ui.add(egui::Button::new(shown).small());
+                if cut { r.on_hover_text(label) } else { r }
+            }
+            KeyFit::KeysOnly { shown } => {
+                if i >= shown {
+                    ui.label(egui::RichText::new("…").color(th.dim));
+                    break;
+                }
+                if i > 0 {
+                    ui.add_space(2.0);
+                }
+                ui.add(egui::Button::new(egui::RichText::new(k).small())).on_hover_text(label)
+            }
+        };
+        if r.clicked() {
+            clicked = Some(i);
+        }
+    }
+    clicked
+}
+
+/// `text` cut with "…" to at most `max_w` wide (at least one letter stays).
+fn elide(ui: &egui::Ui, text: &str, font: &FontId, max_w: f32) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut n = chars.len();
+    while n > 1 {
+        n -= 1;
+        let s: String = chars[..n].iter().collect::<String>().trim_end().to_string() + "…";
+        if width_height(ui, &s, font).0 <= max_w {
+            return s;
+        }
+    }
+    chars.first().map(|c| format!("{c}…")).unwrap_or_default()
+}
+
 fn width_height(ui: &egui::Ui, text: &str, font: &FontId) -> (f32, f32) {
     let s = ui.ctx().fonts_mut(|f| f.layout_no_wrap(text.to_string(), font.clone(), Color32::WHITE).size());
     (s.x, s.y)
@@ -1000,6 +1122,74 @@ mod tests {
 
     /// Going into a folder and back out again leaves the folder on the same row
     /// on screen, not wherever the least scrolling would put it.
+    /// `fit_keys` reckons with exactly the width `draw_keys` takes, at every
+    /// step (too much, and the bar shrank with room to spare).
+    #[test]
+    fn key_bar_widths_match_what_is_drawn() {
+        let ctx = egui::Context::default();
+        let pairs = [("F1", "Help"), ("F2", "Rename"), ("F3", "View"), ("F7", "New folder"), ("F10", "Quit"), ("F12", "Appearance")];
+        let fits = [
+            KeyFit::Labels { space: 8.0, max_label: f32::INFINITY, compact: false },
+            KeyFit::Labels { space: 2.0, max_label: f32::INFINITY, compact: false },
+            KeyFit::Labels { space: 2.0, max_label: f32::INFINITY, compact: true },
+            KeyFit::Labels { space: 2.0, max_label: 40.0, compact: true },
+            KeyFit::KeysOnly { shown: 6 },
+        ];
+        for fit in fits {
+            let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(3000.0, 600.0))), ..Default::default() };
+            ctx.run_ui(input, |root| {
+                egui::Panel::bottom("keys").show(root, |ui| {
+                    ui.horizontal(|ui| {
+                        let small = egui::TextStyle::Small.resolve(ui.style());
+                        let body = egui::TextStyle::Body.resolve(ui.style());
+                        let sz = KeySizes { pad: ui.spacing().button_padding.x * 2.0, gap: ui.spacing().item_spacing.x, min_label: 0.0, more: 0.0 };
+                        let keys: Vec<f32> = pairs.iter().map(|p| width_height(ui, p.0, &small).0).collect();
+                        let labels: Vec<f32> = pairs.iter().map(|p| width_height(ui, p.1, &body).0).collect();
+                        let x0 = ui.cursor().left();
+                        draw_keys(ui, &pairs, &labels, fit);
+                        let drawn = ui.min_rect().right() - x0;
+                        let reckoned = match fit {
+                            KeyFit::Labels { space, max_label, compact } => labels_width(&keys, &labels, max_label, space, compact, sz),
+                            KeyFit::KeysOnly { .. } => keys_width(&keys),
+                        };
+                        // Cut labels end in "…", which may come out a little narrower than the cap.
+                        let slack = if matches!(fit, KeyFit::Labels { max_label: 40.0, .. }) { 12.0 } else { 0.5 };
+                        assert!(drawn <= reckoned + 0.5 && drawn >= reckoned - slack, "{fit:?}: drawn {drawn}, reckoned {reckoned}");
+                    });
+                });
+            })
+            .drop_without_applying_deltas();
+        }
+    }
+
+    /// The key bar keeps every key as the window narrows: less space, then
+    /// the longest labels cut, then only the keys; it leaves some out only when
+    /// even the keys don't fit.
+    #[test]
+    fn key_bar_shrinks_before_leaving_keys_out() {
+        let sz = KeySizes { pad: 16.0, gap: 8.0, min_label: 27.0, more: 15.0 };
+        // Measured from the real bar: F1–F10 and F12, Help … Appearance.
+        let keys = [9.75, 9.75, 9.75, 9.75, 9.75, 9.75, 9.75, 9.75, 9.75, 14.8, 14.8];
+        let labels = [27.0, 47.5, 28.4, 22.8, 29.2, 32.2, 64.7, 31.2, 50.2, 25.6, 69.2];
+        let whole = |fit| matches!(fit, KeyFit::Labels { max_label, .. } if max_label == f32::INFINITY);
+        // Whole, with these sizes: 969 roomy, 909 tighter, 694 compact.
+        assert_eq!(fit_keys(1000.0, &keys, &labels, sz), KeyFit::Labels { space: 8.0, max_label: f32::INFINITY, compact: false });
+        assert_eq!(fit_keys(940.0, &keys, &labels, sz), KeyFit::Labels { space: 2.0, max_label: f32::INFINITY, compact: false }, "tighter first");
+        assert!(whole(fit_keys(800.0, &keys, &labels, sz)), "then compact, every label whole at 800");
+        match fit_keys(650.0, &keys, &labels, sz) {
+            KeyFit::Labels { max_label, compact: true, .. } => {
+                assert!(max_label < 64.7 && max_label > 30.0, "only the long labels are cut: {max_label}");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(fit_keys(570.0, &keys, &labels, sz), KeyFit::Labels { .. }), "still labels at under half a wide window");
+        // Too narrow for two letters each: the keys alone, all of them.
+        assert_eq!(fit_keys(500.0, &keys, &labels, sz), KeyFit::KeysOnly { shown: 11 });
+        // Too narrow for even that: as many as fit, and "…".
+        assert_eq!(fit_keys(150.0, &keys, &labels, sz), KeyFit::KeysOnly { shown: 6 });
+    }
+
+
     #[test]
     fn coming_back_up_keeps_the_folder_in_place() {
         let base = std::env::temp_dir().join(format!("duopane-scrollback-{}", std::process::id()));
@@ -1294,3 +1484,4 @@ mod tests {
     }
 
 }
+
