@@ -73,7 +73,8 @@ impl App {
         self.key_row(ui, entries, empty);
     }
 
-    /// One line of key + button pairs, always the same height. When they don't
+    /// One line of key + button pairs, always the same height, spread over the
+    /// whole width (the buttons widen, alike where they can). When they don't
     /// all fit, every key stays and they shrink together (see `fit_keys`); only
     /// when even the bare keys don't fit are the last ones left out, and "…"
     /// shows there are more.
@@ -100,9 +101,12 @@ impl App {
                 let labels: Vec<f32> = entries.iter().map(|(_, l, _)| width(ui, l, &body)).collect();
                 // A label cut to fewer than two letters says nothing.
                 let min_label = width(ui, "Ab…", &body);
-                let fit = fit_keys(ui.available_width() - update_w, &keys, &labels, KeySizes { pad, gap, min_label, more: more_w });
+                let avail = ui.available_width() - update_w;
+                let sz = KeySizes { pad, gap, min_label, more: more_w };
+                let fit = fit_keys(avail, &keys, &labels, sz);
                 let pairs: Vec<(&str, &str)> = entries.iter().map(|(k, l, _)| (k.as_str(), l.as_str())).collect();
-                if let Some(i) = draw_keys(ui, &pairs, &labels, fit) {
+                let buttons = button_widths(avail, &keys, &labels, fit, sz);
+                if let Some(i) = draw_keys(ui, &pairs, &labels, fit, &buttons) {
                     if let Some((.., action)) = entries.into_iter().nth(i) {
                         self.actions.push(action);
                     }
@@ -841,9 +845,40 @@ fn keys_width(keys: &[f32]) -> f32 {
     keys.iter().map(|k| k + COMPACT_PAD * 2.0).sum::<f32>() + (n - 1.0).max(0.0) * (COMPACT_GAP + 2.0)
 }
 
+/// How wide each button of the key bar is drawn so the bar fills `avail`:
+/// the room left over goes first to the narrowest buttons, so they come out
+/// alike when there's enough, and the wide ones never shrink.
+fn button_widths(avail: f32, keys: &[f32], labels: &[f32], fit: KeyFit, sz: KeySizes) -> Vec<f32> {
+    let (own, used): (Vec<f32>, f32) = match fit {
+        KeyFit::Labels { space, max_label, compact } => {
+            let pad = if compact { COMPACT_PAD * 2.0 } else { sz.pad };
+            (labels.iter().map(|l| l.min(max_label) + pad).collect(), labels_width(keys, labels, max_label, space, compact, sz))
+        }
+        KeyFit::KeysOnly { shown } => {
+            let more = if shown < keys.len() { sz.more } else { 0.0 };
+            (keys[..shown].iter().map(|k| k + COMPACT_PAD * 2.0).collect(), keys_width(&keys[..shown]) + more)
+        }
+    };
+    // Half a point short, so rounding never pushes the bar past the edge.
+    let total = own.iter().sum::<f32>() + (avail - used - 0.5).max(0.0);
+    // The width `w` that, given to every button narrower than it, uses up the room.
+    let filled = |w: f32| own.iter().map(|o| o.max(w)).sum::<f32>();
+    let (mut lo, mut hi) = (0.0f32, total);
+    for _ in 0..30 {
+        let mid = (lo + hi) / 2.0;
+        if filled(mid) <= total {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    own.iter().map(|o| o.max(lo)).collect()
+}
+
 /// Draws the key bar's key and label pairs as `fit` says (`labels`: the
-/// labels' widths); returns which one was clicked.
-fn draw_keys(ui: &mut egui::Ui, pairs: &[(&str, &str)], labels: &[f32], fit: KeyFit) -> Option<usize> {
+/// labels' widths, `buttons`: how wide to make each button); returns which
+/// one was clicked.
+fn draw_keys(ui: &mut egui::Ui, pairs: &[(&str, &str)], labels: &[f32], fit: KeyFit, buttons: &[f32]) -> Option<usize> {
     let th = theme::c();
     let body = egui::TextStyle::Body.resolve(ui.style());
     if !matches!(fit, KeyFit::Labels { compact: false, .. }) {
@@ -860,7 +895,7 @@ fn draw_keys(ui: &mut egui::Ui, pairs: &[(&str, &str)], labels: &[f32], fit: Key
                 ui.label(egui::RichText::new(k).color(th.dim).small());
                 let shown = if labels[i] > max_label { elide(ui, label, &body, max_label) } else { label.to_string() };
                 let cut = shown != label;
-                let r = ui.add(egui::Button::new(shown).small());
+                let r = centred_button(ui, egui::Button::new(shown).small(), buttons.get(i));
                 if cut { r.on_hover_text(label) } else { r }
             }
             KeyFit::KeysOnly { shown } => {
@@ -871,7 +906,7 @@ fn draw_keys(ui: &mut egui::Ui, pairs: &[(&str, &str)], labels: &[f32], fit: Key
                 if i > 0 {
                     ui.add_space(2.0);
                 }
-                ui.add(egui::Button::new(egui::RichText::new(k).small())).on_hover_text(label)
+                centred_button(ui, egui::Button::new(egui::RichText::new(k).small()), buttons.get(i)).on_hover_text(label)
             }
         };
         if r.clicked() {
@@ -879,6 +914,13 @@ fn draw_keys(ui: &mut egui::Ui, pairs: &[(&str, &str)], labels: &[f32], fit: Key
         }
     }
     clicked
+}
+
+/// A button at least `width` wide, its text in the middle.
+fn centred_button(ui: &mut egui::Ui, button: egui::Button, width: Option<&f32>) -> egui::Response {
+    let Some(&w) = width else { return ui.add(button) };
+    let layout = egui::Layout::left_to_right(egui::Align::Center).with_main_align(egui::Align::Center);
+    ui.with_layout(layout, |ui| ui.add(button.min_size(egui::vec2(w, 0.0)))).inner
 }
 
 /// `text` cut with "…" to at most `max_w` wide (at least one letter stays).
@@ -1146,7 +1188,7 @@ mod tests {
                         let keys: Vec<f32> = pairs.iter().map(|p| width_height(ui, p.0, &small).0).collect();
                         let labels: Vec<f32> = pairs.iter().map(|p| width_height(ui, p.1, &body).0).collect();
                         let x0 = ui.cursor().left();
-                        draw_keys(ui, &pairs, &labels, fit);
+                        draw_keys(ui, &pairs, &labels, fit, &[]);
                         let drawn = ui.min_rect().right() - x0;
                         let reckoned = match fit {
                             KeyFit::Labels { space, max_label, compact } => labels_width(&keys, &labels, max_label, space, compact, sz),
@@ -1159,6 +1201,55 @@ mod tests {
                 });
             })
             .drop_without_applying_deltas();
+        }
+    }
+
+    /// The key bar reaches the right edge at any width, whatever step it is
+    /// on, with the text of each widened button in its middle.
+    #[test]
+    fn key_bar_fills_the_width() {
+        let ctx = egui::Context::default();
+        let pairs = [("F1", "Help"), ("F2", "Rename"), ("F3", "View"), ("F7", "New folder"), ("F10", "Quit"), ("F12", "Appearance")];
+        for avail in [2500.0, 900.0, 520.0, 400.0, 300.0, 200.0, 120.0] {
+            let mut help = None;
+            let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(3000.0, 600.0))), ..Default::default() };
+            let out = ctx.run_ui(input, |root| {
+                egui::Panel::bottom("keys").show(root, |ui| {
+                    ui.horizontal(|ui| {
+                        let small = egui::TextStyle::Small.resolve(ui.style());
+                        let body = egui::TextStyle::Body.resolve(ui.style());
+                        let sz = KeySizes { pad: ui.spacing().button_padding.x * 2.0, gap: ui.spacing().item_spacing.x, min_label: width_height(ui, "Ab…", &body).0, more: width_height(ui, "…", &body).0 + ui.spacing().item_spacing.x + 4.0 };
+                        let keys: Vec<f32> = pairs.iter().map(|p| width_height(ui, p.0, &small).0).collect();
+                        let labels: Vec<f32> = pairs.iter().map(|p| width_height(ui, p.1, &body).0).collect();
+                        let fit = fit_keys(avail, &keys, &labels, sz);
+                        let x0 = ui.cursor().left();
+                        draw_keys(ui, &pairs, &labels, fit, &button_widths(avail, &keys, &labels, fit, sz));
+                        let drawn = ui.min_rect().right() - x0;
+                        // "…" has a little room kept around it.
+                        let slack = if matches!(fit, KeyFit::KeysOnly { shown } if shown < pairs.len()) { sz.more } else { 1.5 };
+                        assert!(drawn <= avail + 0.5 && drawn >= avail - slack, "{fit:?} at {avail}: drawn {drawn}");
+                        if avail == 2500.0 {
+                            help = Some(x0);
+                        }
+                    });
+                });
+            });
+            // The widest pair sets nothing apart at this width: all buttons alike,
+            // and "Help" sits in the middle of the first.
+            if let Some(x0) = help {
+                let texts: Vec<Rect> = out
+                    .shapes
+                    .iter()
+                    .filter_map(|c| match &c.shape {
+                        egui::Shape::Text(t) if t.galley.text() == "Help" => Some(t.visual_bounding_rect()),
+                        _ => None,
+                    })
+                    .collect();
+                let text = texts[0];
+                let cell = (avail - 0.5 - 5.0 * (ctx.global_style().spacing.item_spacing.x + 8.0)) / 6.0;
+                assert!(text.center().x > x0 + cell / 2.0 - 10.0, "Help centred in its button: {text:?}, cell {cell}");
+            }
+            out.drop_without_applying_deltas();
         }
     }
 
