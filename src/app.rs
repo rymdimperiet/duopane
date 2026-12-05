@@ -871,11 +871,12 @@ impl App {
         let Some(l) = self.lister.as_mut() else { return };
         let mut volume = self.state.volume;
         let action = l.ui(root, &mut volume);
-        let (wrap, strip) = (l.wrap, l.show_strip);
-        if volume != self.state.volume || wrap != self.settings.lister_wrap || strip != self.settings.lister_strip {
+        let (wrap, strip, map) = (l.wrap, l.show_strip, l.show_map);
+        if volume != self.state.volume || wrap != self.settings.lister_wrap || strip != self.settings.lister_strip || map != self.settings.lister_map {
             self.state.volume = volume;
             self.settings.lister_wrap = wrap;
             self.settings.lister_strip = strip;
+            self.settings.lister_map = map;
             self.dirty = true;
         }
         if !matches!(action, crate::lister::ListerAction::None) {

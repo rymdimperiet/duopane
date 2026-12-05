@@ -424,6 +424,7 @@ impl App {
     pub(crate) fn view_found(&mut self, path: &Path, line: usize, text: String) {
         let mut l = crate::lister::Lister::open(path, crate::lister_load::Mode::Text, self.settings.lister_wrap, self.settings.lister_plugins.clone());
         l.show_found(line, text);
+        l.show_map = self.settings.lister_map;
         self.lister = Some(l);
     }
 
@@ -445,6 +446,7 @@ impl App {
     fn open_lister(&mut self, path: &Path, mode: crate::lister_load::Mode, old: Option<crate::thumbs::Strip>) {
         let mut l = crate::lister::Lister::open(path, mode, self.settings.lister_wrap, self.settings.lister_plugins.clone());
         l.show_strip = self.settings.lister_strip;
+        l.show_map = self.settings.lister_map;
         let pane = &self.panes[self.active];
         if !self.on_stack() && pane.archive.is_none() && crate::thumbs::is_picture(path) {
             let pictures: Vec<PathBuf> = pane.entries.iter().filter(|e| !e.is_dir && crate::thumbs::is_picture(&e.path)).map(|e| e.path.clone()).collect();
@@ -491,7 +493,9 @@ impl App {
                 }
             };
             self.stack_view.cursor = i as usize;
-            self.lister = Some(crate::lister::Lister::open(&path, mode, self.settings.lister_wrap, self.settings.lister_plugins.clone()));
+            let mut l = crate::lister::Lister::open(&path, mode, self.settings.lister_wrap, self.settings.lister_plugins.clone());
+            l.show_map = self.settings.lister_map;
+            self.lister = Some(l);
             return;
         }
         let pane = &mut self.panes[self.active];

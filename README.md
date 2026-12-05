@@ -90,7 +90,10 @@ web pages (as a readable page, without scripts or styling), music, video (ffmpeg
 archive listings and hex. On a folder it shows a tree. N/P
 go to the next and previous file. Pictures get a strip of the folder's other
 pictures along the top (T hides it), using the thumbnails other programs have
-already made (`~/.cache/thumbnails`) and sharing the ones it makes.
+already made (`~/.cache/thumbnails`) and sharing the ones it makes. Text can
+be selected with the mouse and copied (Ctrl+C), and a minimap of the text
+runs down the right (M hides it). Ctrl+F finds text; Enter and Shift+Enter step
+to the next and previous match.
 
 **Quick view** (Ctrl+Q) puts the details of the file under the cursor in the
 other pane: size, permissions, EXIF, tags, PDF info, archive contents, folder
