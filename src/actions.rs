@@ -374,7 +374,8 @@ impl App {
         use crate::places::{Done, MountError};
         match r {
             Ok(Done::Mounted(dir)) => {
-                self.state.remounts.retain(|r| r.point != dir);
+                // (A server opens at home, inside its mount.)
+                self.state.remounts.retain(|r| !dir.starts_with(&r.point));
                 if let Some(t) = job.sftp {
                     // Most recent first; a handful is plenty.
                     crate::state::State::remember(&mut self.state.sftp, &t, 10);

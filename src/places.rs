@@ -594,6 +594,9 @@ fn parse_ssh_hosts(text: &str) -> Vec<String> {
 pub struct Target {
     /// What sshfs is given: `user@host:folder`.
     pub remote: String,
+    /// No folder was given: the whole server is mounted (so you can go up
+    /// from your home folder), and it opens at home.
+    pub home: bool,
     pub port: Option<u16>,
     /// A short name, also used for the folder it's mounted on.
     pub label: String,
@@ -624,6 +627,7 @@ impl Target {
         }
         let path = path.trim_end_matches('/').to_string();
         let path = if path.is_empty() && t.contains(":/") && !t.contains("://") { "/".to_string() } else { path };
+        let home = path.is_empty();
         let mut label = host_part.clone();
         if !path.is_empty() {
             label.push_str(&path.replace('/', "_"));
@@ -636,7 +640,8 @@ impl Target {
         if label.starts_with('.') {
             label.insert(0, '_');
         }
-        Ok(Target { remote: format!("{host_part}:{path}"), port, label })
+        let remote = format!("{host_part}:{}", if home { "/" } else { &path });
+        Ok(Target { remote, port, home, label })
     }
 
     /// Where it's mounted: `~/.cache/duopane/mounts/<label>`.
@@ -1135,10 +1140,11 @@ fn run_sftp(text: &str, password: Option<String>) -> Result<Done, MountError> {
     use std::io::Write;
     let t = Target::parse(text)?;
     let dir = t.mount_dir();
-    // Already connected: just open it.
+    // Already connected: just open it (at home, if the whole server is mounted).
     if let Ok(info) = std::fs::read_to_string("/proc/self/mountinfo") {
-        if parse_mountinfo(&info).iter().any(|m| m.point == dir) {
-            return Ok(Done::Mounted(dir));
+        if let Some(m) = parse_mountinfo(&info).into_iter().find(|m| m.point == dir) {
+            let whole = t.home && m.source.ends_with(":/");
+            return Ok(Done::Mounted(if whole { remote_home(&t, &dir, password.is_none()) } else { dir }));
         }
     }
     std::fs::create_dir_all(&dir).map_err(|e| tr!("couldnt-create", name = tilde(&dir), error = e.to_string()))?;
@@ -1166,7 +1172,7 @@ fn run_sftp(text: &str, password: Option<String>) -> Result<Done, MountError> {
     }
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
     if out.status.success() {
-        return Ok(Done::Mounted(dir));
+        return Ok(Done::Mounted(if t.home { remote_home(&t, &dir, password.is_none()) } else { dir }));
     }
     let _ = std::fs::remove_dir(&dir);
     // sshfs only says "Connection reset by peer" whatever went wrong; ssh itself
@@ -1185,6 +1191,40 @@ fn run_sftp(text: &str, password: Option<String>) -> Result<Done, MountError> {
         Err(_) => String::from_utf8_lossy(&out.stderr).into_owned(),
     };
     Err(sftp_error(&stderr, password.is_some()))
+}
+
+/// Your home folder on a server mounted whole at `dir`, or `dir` itself when
+/// it can't be found. With keys, ssh asks the server; otherwise (ssh would
+/// stop at a password prompt) it's the usual place for the user ssh logs in as.
+fn remote_home(t: &Target, dir: &Path, keys: bool) -> PathBuf {
+    let host = t.remote.rsplit_once(':').map_or(t.remote.as_str(), |(h, _)| h);
+    let ssh = |args: &[&str]| {
+        let mut cmd = std::process::Command::new("ssh");
+        cmd.args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]);
+        if let Some(p) = t.port {
+            cmd.args(["-p", &p.to_string()]);
+        }
+        cmd.args(args).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        cmd.output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    };
+    let asked = if keys { ssh(&["--", host, "pwd"]).and_then(|out| home_from_pwd(&out)) } else { None };
+    let guessed = || ssh(&["-G", "--", host]).and_then(|out| ssh_user(&out)).map(|u| if u == "root" { "/root".to_string() } else { format!("/home/{u}") });
+    asked
+        .or_else(guessed)
+        .map(|home| dir.join(home.trim_start_matches('/')))
+        .filter(|p| p.is_dir())
+        .unwrap_or_else(|| dir.to_path_buf())
+}
+
+/// The folder `pwd` printed: its last line that is a path (a login script may
+/// print something first).
+fn home_from_pwd(out: &str) -> Option<String> {
+    out.lines().map(str::trim).rfind(|l| l.starts_with('/') && !l.contains("..")).map(str::to_string)
+}
+
+/// The user ssh logs in as, from `ssh -G` (which only reads the config).
+fn ssh_user(config: &str) -> Option<String> {
+    config.lines().find_map(|l| l.strip_prefix("user ")).map(str::trim).filter(|u| !u.is_empty() && !u.contains(['/', '.'])).map(str::to_string)
 }
 
 /// Turns ssh's complaints into something friendlier.
@@ -1311,14 +1351,26 @@ mod tests {
         let t = Target::parse("per@nas:/srv/photos/").unwrap();
         assert_eq!((t.remote.as_str(), t.port, t.label.as_str()), ("per@nas:/srv/photos", None, "per@nas_srv_photos"));
         let t = Target::parse("nas").unwrap();
-        assert_eq!((t.remote.as_str(), t.label.as_str()), ("nas:", "nas"));
+        // No folder: the whole server, opening at home, so you can go up from there.
+        assert_eq!((t.remote.as_str(), t.home, t.label.as_str()), ("nas:/", true, "nas"));
+        assert!(Target::parse("per@nas:").unwrap().home);
         let t = Target::parse("nas:/").unwrap();
-        assert_eq!(t.remote, "nas:/");
+        assert_eq!((t.remote.as_str(), t.home), ("nas:/", false));
+        assert!(!Target::parse("sftp://me@example.org:2222/home/me").unwrap().home);
         let t = Target::parse("sftp://me@example.org:2222/home/me").unwrap();
         assert_eq!((t.remote.as_str(), t.port, t.label.as_str()), ("me@example.org:/home/me", Some(2222), "me@example.org_home_me_2222"));
         assert!(Target::parse("").is_err());
         assert!(Target::parse("-oProxyCommand=x:/").is_err(), "never something sshfs reads as an option");
         assert!(Target::parse("sftp://host:abc/").is_err());
+    }
+
+    #[test]
+    fn finding_home_on_a_server() {
+        assert_eq!(home_from_pwd("Welcome!\n/var/services/homes/per\n").as_deref(), Some("/var/services/homes/per"));
+        assert_eq!(home_from_pwd("nothing here\n"), None);
+        let config = "host nas\nuser per\nhostname 192.168.1.5\nport 22\n";
+        assert_eq!(ssh_user(config).as_deref(), Some("per"));
+        assert_eq!(ssh_user("user ../x\n"), None, "never a path");
     }
 
     #[test]
