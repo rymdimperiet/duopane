@@ -13,7 +13,8 @@
 //! - `state.rs`    – what's remembered: open folders, stack, visited folders
 //! - `lister.rs`   – the F3 viewer (text, pictures, PDF, music, video); loading in
 //!   `lister_load.rs`, playback in `media.rs`, web pages via `html.rs`, the
-//!   picture strip along its top in `thumbs.rs`
+//!   picture strip along its top in `thumbs.rs`, the list of songs beside
+//!   the music player in `playlist.rs`
 //! - `rename.rs`   – batch rename patterns ([N], [E], [C], ...) and clash checks
 //! - `fuzzy.rs`    – the fuzzy matcher used by "Go to" and the command palette
 //! - `search.rs`   – finding files (plocate + a live walk); the dialog is `search_ui.rs`
@@ -64,6 +65,7 @@ mod fuzzy;
 mod icons;
 mod pane;
 mod pdf_find;
+mod playlist;
 mod places;
 mod properties;
 mod quickview;
@@ -90,6 +92,12 @@ fn software_centres_know_this_version() {
     assert!(info.contains(&line), "add {line} date=\"…\"/> to the releases in packaging/*.metainfo.xml");
 }
 
+/// The window icon (also for viewers in windows of their own).
+pub fn icon() -> Option<std::sync::Arc<eframe::egui::IconData>> {
+    static ICON: std::sync::OnceLock<Option<std::sync::Arc<eframe::egui::IconData>>> = std::sync::OnceLock::new();
+    ICON.get_or_init(|| eframe::icon_data::from_png_bytes(include_bytes!("../packaging/duopane.png")).ok().map(std::sync::Arc::new)).clone()
+}
+
 fn main() -> eframe::Result<()> {
     crash::install();
     // Optional: `duopane <left folder> [right folder]`
@@ -102,8 +110,8 @@ fn main() -> eframe::Result<()> {
         .with_app_id("duopane")
         .with_inner_size([1200.0, 760.0])
         .with_min_inner_size([640.0, 360.0]);
-    if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../packaging/duopane.png")) {
-        viewport = viewport.with_icon(std::sync::Arc::new(icon));
+    if let Some(icon) = icon() {
+        viewport = viewport.with_icon(icon);
     }
     let options = eframe::NativeOptions {
         viewport,

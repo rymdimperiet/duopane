@@ -828,6 +828,8 @@ sftp-no-folder = that folder isn't on the server
 
 lister-open-in-app = Open in app
 lister-open-in-app-tip = Open with the system's app
+lister-detach = Detach
+lister-detach-tip = Open in a window of its own, and go on working in Duopane
 lister-find = Find
 lister-wrap = Wrap
 lister-fit = Fit
@@ -838,6 +840,7 @@ lister-map = Minimap
 lister-find-label = Find:
 lister-find-keys = Enter next   Shift+Enter previous   Esc close
 lister-keys-media = Space play/pause   ←/→ seek   ↑/↓ volume   N/P next/previous   Esc close
+playlist = Songs in this folder
 lister-keys-pdf = ↑/↓ scroll   PgUp/PgDn page   +/−/0 zoom   Ctrl+F find   N/P next/previous   Esc close
 lister-keys-picture = +/−/0 zoom   Arrows pan   N/P next/previous   T thumbnails   Esc close
 lister-keys-markdown = ↑/↓ scroll   Ctrl+F find   2 source   3 hex   N/P next/previous   Esc close

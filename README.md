@@ -93,7 +93,10 @@ pictures along the top (T hides it), using the thumbnails other programs have
 already made (`~/.cache/thumbnails`) and sharing the ones it makes. Text can
 be selected with the mouse and copied (Ctrl+C), and a minimap of the text
 runs down the right (M hides it). Ctrl+F finds text; Enter and Shift+Enter step
-to the next and previous match.
+to the next and previous match. Music gets a list of the folder's other songs, played one
+after another. D detaches the viewer into a window of its own, so you can go
+on in the panes (several at once, each with its own volume); O opens the file
+in its usual app.
 
 **Quick view** (Ctrl+Q) puts the details of the file under the cursor in the
 other pane: size, permissions, EXIF, tags, PDF info, archive contents, folder

@@ -139,6 +139,8 @@ pub struct Player {
     offset: f64,
     started: Option<Instant>,
     pub playing: bool,
+    /// Played to the end (not stopped by hand): the playlist goes on to the next song.
+    pub ended: bool,
     volume: f32,
     pub error: Option<String>,
 }
@@ -195,6 +197,7 @@ impl Player {
             offset: 0.0,
             started: None,
             playing: false,
+            ended: false,
             volume,
             error,
         };
@@ -202,7 +205,7 @@ impl Player {
         p
     }
 
-    fn failed(path: &Path, video: bool, msg: String) -> Player {
+    pub(crate) fn failed(path: &Path, video: bool, msg: String) -> Player {
         Player {
             path: path.to_path_buf(),
             info: MediaInfo::default(),
@@ -216,6 +219,7 @@ impl Player {
             offset: 0.0,
             started: None,
             playing: false,
+            ended: false,
             volume: 1.0,
             error: Some(msg),
         }
@@ -412,6 +416,7 @@ impl Player {
             self.offset = self.info.duration.unwrap_or_else(|| self.position());
             self.started = None;
             self.playing = false;
+            self.ended = true;
         }
         latest
     }

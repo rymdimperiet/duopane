@@ -157,6 +157,10 @@ pub struct App {
     pub(crate) checksum: Option<(mpsc::Receiver<crate::checksum::Report>, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
     /// The F3 viewer, when open (it takes over the window).
     pub(crate) lister: Option<crate::lister::Lister>,
+    /// Viewers detached into windows of their own; they close with Duopane.
+    pub(crate) detached: Vec<Detached>,
+    /// How many have been detached, to tell their windows apart.
+    pub(crate) detached_count: u64,
     /// Where the two panes were drawn last frame (the status note floats over it).
     pub(crate) panes_rect: Option<egui::Rect>,
     /// Drags out of the window into other apps (Wayland only; see `native_drag.rs`).
@@ -286,6 +290,8 @@ impl App {
             redo: Vec::new(),
             checksum: None,
             lister: None,
+            detached: Vec::new(),
+            detached_count: 0,
             panes_rect: None,
             #[cfg(target_os = "linux")]
             native_drag: native_drag(cc),
@@ -866,11 +872,9 @@ impl App {
         }
     }
 
-    fn lister_frame(&mut self, root: &mut egui::Ui) {
-        let ctx = &root.ctx().clone();
-        let Some(l) = self.lister.as_mut() else { return };
-        let mut volume = self.state.volume;
-        let action = l.ui(root, &mut volume);
+    /// Keeps what was changed in a viewer (volume, wrapping, strip, minimap)
+    /// for the next one.
+    fn keep_lister_settings(&mut self, volume: f32, l: &crate::lister::Lister) {
         let (wrap, strip, map) = (l.wrap, l.show_strip, l.show_map);
         if volume != self.state.volume || wrap != self.settings.lister_wrap || strip != self.settings.lister_strip || map != self.settings.lister_map {
             self.state.volume = volume;
@@ -879,6 +883,45 @@ impl App {
             self.settings.lister_map = map;
             self.dirty = true;
         }
+    }
+
+    /// Each detached viewer in its window, drawn along with Duopane's own.
+    fn detached_frames(&mut self, ctx: &egui::Context) {
+        for d in std::mem::take(&mut self.detached) {
+            let title = format!("{} – Duopane", d.lister.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+            let mut builder = egui::ViewportBuilder::default().with_title(title).with_app_id("duopane").with_inner_size([1000.0, 720.0]).with_min_inner_size([400.0, 300.0]);
+            if let Some(icon) = crate::icon() {
+                builder = builder.with_icon(icon);
+            }
+            let mut d = d;
+            let (action, closed) = ctx.show_viewport_immediate(d.viewport, builder, |ui, _| {
+                let action = d.lister.ui(ui, &mut d.volume);
+                ui.ctx().request_repaint_after(Duration::from_millis(500));
+                (action, ui.ctx().input(|i| i.viewport().close_requested()))
+            });
+            self.keep_lister_settings(self.state.volume, &d.lister);
+            if closed || action == crate::lister::ListerAction::Close {
+                continue;
+            }
+            if action != crate::lister::ListerAction::None {
+                ctx.forget_all_images();
+            }
+            if let Some((path, mode)) = App::detached_next(&d, &action) {
+                let Detached { viewport, lister, folder, volume } = d;
+                let lister = self.new_lister(&path, mode, Some(lister), folder.as_ref());
+                d = Detached { viewport, lister, folder, volume };
+            }
+            self.detached.push(d);
+        }
+    }
+
+    fn lister_frame(&mut self, root: &mut egui::Ui) {
+        let ctx = &root.ctx().clone();
+        let Some(mut l) = self.lister.take() else { return };
+        let mut volume = self.state.volume;
+        let action = l.ui(root, &mut volume);
+        self.keep_lister_settings(volume, &l);
+        self.lister = Some(l);
         if !matches!(action, crate::lister::ListerAction::None) {
             // Pictures in Markdown and web pages stay in egui's cache until
             // forgotten, which adds up over a long session.
@@ -890,6 +933,8 @@ impl App {
             crate::lister::ListerAction::Next => self.lister_step(1),
             crate::lister::ListerAction::Prev => self.lister_step(-1),
             crate::lister::ListerAction::Show(i) => self.lister_show_picture(i),
+            crate::lister::ListerAction::Track(i) => self.lister_play_track(i),
+            crate::lister::ListerAction::Detach => self.detach_lister(),
         }
         ctx.request_repaint_after(Duration::from_millis(500));
     }
@@ -972,6 +1017,17 @@ impl App {
             self.title = title;
         }
     }
+}
+
+/// A viewer in a window of its own (the Detach button).
+pub(crate) struct Detached {
+    pub viewport: egui::ViewportId,
+    pub lister: crate::lister::Lister,
+    /// The folder and its files as they were when it was detached.
+    pub folder: Option<(std::path::PathBuf, Vec<std::path::PathBuf>)>,
+    /// Its own volume, so music in one window and a video in another can each
+    /// be set (and don't change what the next viewer starts at).
+    pub volume: f32,
 }
 
 impl eframe::App for App {
@@ -1087,6 +1143,7 @@ impl eframe::App for App {
         }
         #[cfg(target_os = "linux")]
         self.requests_from_other_apps(ctx);
+        self.detached_frames(ctx);
         if self.lister.is_some() {
             self.lister_frame(root);
             self.update_title(ctx);

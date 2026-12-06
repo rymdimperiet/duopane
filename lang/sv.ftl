@@ -817,6 +817,8 @@ sftp-no-folder = den mappen finns inte på servern
 
 lister-open-in-app = Öppna i program
 lister-open-in-app-tip = Öppna med systemets program
+lister-detach = Lösgör
+lister-detach-tip = Öppna i ett eget fönster och fortsätt arbeta i Duopane
 lister-find = Sök
 lister-wrap = Radbryt
 lister-fit = Anpassa
@@ -827,6 +829,7 @@ lister-map = Minikarta
 lister-find-label = Sök:
 lister-find-keys = Enter nästa   Shift+Enter föregående   Esc stäng
 lister-keys-media = Mellanslag spela/pausa   ←/→ spola   ↑/↓ volym   N/P nästa/förra   Esc stäng
+playlist = Låtar i mappen
 lister-keys-pdf = ↑/↓ rulla   PgUp/PgDn sida   +/−/0 zooma   Ctrl+F sök   N/P nästa/förra   Esc stäng
 lister-keys-picture = +/−/0 zooma   Pilarna panorera   N/P nästa/förra   T miniatyrer   Esc stäng
 lister-keys-markdown = ↑/↓ rulla   Ctrl+F sök   2 källtext   3 hex   N/P nästa/förra   Esc stäng

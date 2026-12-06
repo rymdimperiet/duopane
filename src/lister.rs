@@ -25,6 +25,11 @@ pub enum ListerAction {
     Prev,
     /// A picture clicked in the strip: its place in `Strip::pictures`.
     Show(usize),
+    /// The Detach button: into a window of its own.
+    Detach,
+    /// A song to play from the playlist (clicked, or the next when one ends):
+    /// its place in `Playlist::tracks`.
+    Track(usize),
 }
 
 enum Content {
@@ -89,6 +94,11 @@ type WrapRows = (usize, Vec<(usize, usize, usize)>);
 
 pub struct Lister {
     pub path: PathBuf,
+    /// What its widgets' ids are made from, different for each viewer in a
+    /// window of its own, so two viewers never share scrolling or a search.
+    pub uid: egui::Id,
+    /// In a window of its own (no Detach button there).
+    pub detached: bool,
     name: String,
     size: u64,
     pub mode: Mode,
@@ -123,6 +133,8 @@ pub struct Lister {
     pub strip: Option<crate::thumbs::Strip>,
     /// Whether the strip shows (T).
     pub show_strip: bool,
+    /// Music: the other songs in the folder, beside the player.
+    pub playlist: Option<crate::playlist::Playlist>,
     /// Text: the minimap down the right-hand side (M).
     pub show_map: bool,
     /// Text: the selection, from where the mouse went down to where it is now,
@@ -231,6 +243,9 @@ impl Lister {
             plugins,
             strip: None,
             show_strip: true,
+            playlist: None,
+            uid: egui::Id::unique("lister"),
+            detached: false,
             show_map: true,
             sel: None,
             selecting: false,
@@ -238,10 +253,22 @@ impl Lister {
         }
     }
 
+    /// Into a window of its own, as `uid`: scrolled where it was.
+    pub fn detach(&mut self, uid: egui::Id) {
+        self.uid = uid;
+        self.detached = true;
+        self.want_offset = Some(self.offset);
+        self.scroll.want = Some(self.scroll.offset);
+    }
+
     fn reopen(&mut self, mode: Mode) {
-        let (strip, show, map) = (self.strip.take(), self.show_strip, self.show_map);
+        let (strip, show, map, playlist) = (self.strip.take(), self.show_strip, self.show_map, self.playlist.take());
+        let (uid, detached) = (self.uid, self.detached);
         *self = Lister::open(&self.path.clone(), mode, self.wrap, self.plugins.clone());
+        self.uid = uid;
+        self.detached = detached;
         self.strip = strip;
+        self.playlist = playlist;
         self.show_strip = show;
         self.show_map = map;
     }
@@ -274,7 +301,7 @@ impl Lister {
         let th = theme::c();
         let mut action = ListerAction::None;
 
-        egui::Panel::top("lister_top")
+        egui::Panel::top(self.uid.with("top"))
             .frame(egui::Frame::default().fill(th.header).inner_margin(egui::Margin::symmetric(10, 6)))
             .show(root, |ui| {
                 ui.horizontal(|ui| {
@@ -282,7 +309,10 @@ impl Lister {
                         if ui.button(format!("{}  Esc", tr!("close"))).clicked() {
                             action = ListerAction::Close;
                         }
-                        if ui.button(tr!("lister-open-in-app")).on_hover_text(tr!("lister-open-in-app-tip")).clicked() {
+                        if !self.detached && ui.button(format!("{}  D", tr!("lister-detach"))).on_hover_text(tr!("lister-detach-tip")).clicked() {
+                            action = ListerAction::Detach;
+                        }
+                        if ui.button(format!("{}  O", tr!("lister-open-in-app"))).on_hover_text(tr!("lister-open-in-app-tip")).clicked() {
                             let _ = open::that_detached(&self.path);
                         }
                         if matches!(self.content, Content::Text(_) | Content::Pdf(_) | Content::Markdown { .. }) && ui.button(format!("{}  Ctrl+F", tr!("lister-find"))).clicked() {
@@ -331,7 +361,7 @@ impl Lister {
             });
 
         if let Some(strip) = self.strip.as_mut().filter(|s| self.show_strip && s.pictures.len() > 1) {
-            egui::Panel::top("lister_strip")
+            egui::Panel::top(self.uid.with("strip"))
                 .frame(egui::Frame::default().fill(th.bg).inner_margin(egui::Margin::symmetric(10, 6)))
                 .show(root, |ui| {
                     if let Some(i) = strip.ui(ui) {
@@ -342,13 +372,13 @@ impl Lister {
                 });
         }
 
-        egui::Panel::bottom("lister_bottom")
+        egui::Panel::bottom(self.uid.with("bottom"))
             .frame(egui::Frame::default().fill(th.bg).inner_margin(egui::Margin::symmetric(10, 4)))
             .show(root, |ui| {
                 ui.horizontal(|ui| {
                     if let Some(f) = &mut self.find {
                         ui.label(tr!("lister-find-label"));
-                        let r = ui.add(egui::TextEdit::singleline(&mut f.query).id(egui::Id::unique("lister_find")).desired_width(240.0));
+                        let r = ui.add(egui::TextEdit::singleline(&mut f.query).id(self.uid.with("find")).desired_width(240.0));
                         if f.focus {
                             r.request_focus();
                             f.focus = false;
@@ -362,7 +392,7 @@ impl Lister {
                         });
                         if go {
                             self.find_step(back);
-                            ctx.memory_mut(|m| m.request_focus(egui::Id::unique("lister_find")));
+                            ctx.memory_mut(|m| m.request_focus(self.uid.with("find")));
                         }
                     } else {
                         let hint = match &self.content {
@@ -392,8 +422,13 @@ impl Lister {
                 Content::Image { tex, .. } => image_ui(ui, tex, &mut self.zoom, &mut self.fit, &mut self.scroll),
                 Content::Pdf(pdf) => pdf_ui(ui, ctx, pdf, &self.path, &mut self.zoom, &mut self.fit, &mut self.scroll),
                 Content::Media(m) => {
-                    if let Some(v) = media_ui(ui, ctx, m, *volume) {
+                    let list = self.playlist.as_mut().filter(|p| p.tracks.len() > 1 && !m.player.video);
+                    let (v, track) = media_ui(ui, ctx, m, *volume, list);
+                    if let Some(v) = v {
                         *volume = v;
+                    }
+                    if let Some(i) = track {
+                        action = ListerAction::Track(i);
                     }
                 }
             });
@@ -527,6 +562,12 @@ impl Lister {
         }
         if typing {
             return ListerAction::None;
+        }
+        if pressed(Key::D) && !self.detached {
+            return ListerAction::Detach;
+        }
+        if pressed(Key::O) {
+            let _ = open::that_detached(&self.path);
         }
         if let Content::Text(doc) = &self.content {
             if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::A)) {
@@ -737,7 +778,7 @@ impl Lister {
     /// it shows (not in links or markup), and scrolls to it.
     fn markdown_find_step(&mut self, back: bool) {
         let (Some(f), Content::Markdown { text, cache, .. }) = (&mut self.find, &mut self.content) else { return };
-        let id = markdown_id();
+        let id = self.uid.with("markdown");
         if *cache.search_query_mut(&id) != f.query {
             // A new text: the nearest match from where the page is scrolled to.
             *cache.search_query_mut(&id) = f.query.clone();
@@ -869,7 +910,7 @@ impl Lister {
         }
         let scrolled_by_keys = self.want_offset.is_some();
         let Content::Markdown { text, cache, base, .. } = &mut self.content else { return };
-        let id = markdown_id();
+        let id = self.uid.with("markdown");
         let out = area.show(ui, |ui| {
             let w = ui.available_width();
             let col = w.min(900.0);
@@ -1172,7 +1213,7 @@ impl Lister {
                 painter.rect_filled(Rect::from_min_size(pos2(rect.right() - 8.0, tick(&h)), vec2(8.0, 2.0)), 0.0, th.accent);
             }
         }
-        let resp = ui.interact(rect, egui::Id::unique("lister_map"), Sense::click_and_drag());
+        let resp = ui.interact(rect, self.uid.with("map"), Sense::click_and_drag());
         let mut to = None;
         if resp.hovered() && ui.input(|i| i.pointer.primary_pressed()) {
             if let Some(p) = resp.interact_pointer_pos().or(resp.hover_pos()).filter(|p| !boxed.contains(*p)) {
@@ -1490,8 +1531,10 @@ fn pdf_ui(ui: &mut egui::Ui, ctx: &egui::Context, pdf: &mut PdfView, path: &Path
     });
 }
 
-/// Draws the player; returns a new volume when the slider moved.
-fn media_ui(ui: &mut egui::Ui, ctx: &egui::Context, m: &mut MediaView, volume: f32) -> Option<f32> {
+/// Draws the player, with the playlist beside it when there is one; returns
+/// a new volume when the slider moved, and a song to play: the one clicked in
+/// the list, or the next when this one has ended.
+fn media_ui(ui: &mut egui::Ui, ctx: &egui::Context, m: &mut MediaView, volume: f32, mut list: Option<&mut crate::playlist::Playlist>) -> (Option<f32>, Option<usize>) {
     let th = theme::c();
     if let Some(frame) = m.player.poll() {
         let img = ColorImage::from_rgba_unmultiplied(m.player.frame_size, &frame);
@@ -1510,6 +1553,13 @@ fn media_ui(ui: &mut egui::Ui, ctx: &egui::Context, m: &mut MediaView, volume: f
         ctx.request_repaint_after(Duration::from_millis(15));
     }
     let mut new_volume = None;
+    let mut play = None;
+    // Played to the end: on to the next song, if there is one.
+    if std::mem::take(&mut m.player.ended) {
+        if let Some(l) = list.as_deref().filter(|l| l.current + 1 < l.tracks.len()) {
+            play = Some(l.current + 1);
+        }
+    }
     let controls_h = 64.0;
     let full = ui.available_rect_before_wrap();
     let stage = Rect::from_min_max(full.min, pos2(full.max.x, full.max.y - controls_h));
@@ -1523,8 +1573,23 @@ fn media_ui(ui: &mut egui::Ui, ctx: &egui::Context, m: &mut MediaView, volume: f
             painter.image(t.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         }
     } else {
-        // Music: cover art (or a note symbol) and the tags.
-        let left = Rect::from_min_size(stage.min + vec2(40.0, 40.0), vec2(280.0, 280.0).min(stage.size() - vec2(80.0, 80.0)).max(vec2(80.0, 80.0)));
+        // Music: cover art (or a note symbol) and the tags, and the playlist
+        // taking the right-hand side; in a narrow window the tags go under the cover.
+        let stage = match list.as_deref_mut() {
+            Some(list) => {
+                let split = (stage.left() + stage.width() * 0.45).clamp(stage.left() + 200.0, stage.left() + 720.0).min(stage.right() - 200.0);
+                let area = Rect::from_min_max(pos2(split, stage.top() + 24.0), pos2(stage.right() - 16.0, stage.bottom() - 12.0));
+                let mut lui = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::top_down(egui::Align::Min)));
+                if let Some(i) = list.ui(&mut lui, m.player.playing) {
+                    play = Some(i);
+                }
+                Rect::from_min_max(stage.min, pos2(split - 16.0, stage.bottom()))
+            }
+            None => stage,
+        };
+        let side = 280.0f32.min(stage.width() - 80.0).min(stage.height() - 80.0).max(80.0);
+        let left = Rect::from_min_size(stage.min + vec2(40.0, 40.0), vec2(side, side));
+        let below = list.is_some() && stage.width() < side + 40.0 + 32.0 + 300.0;
         match &m.cover {
             Some(t) => {
                 let size = t.size_vec2();
@@ -1536,11 +1601,10 @@ fn media_ui(ui: &mut egui::Ui, ctx: &egui::Context, m: &mut MediaView, volume: f
                 painter.text(left.center(), Align2::CENTER_CENTER, "♫", FontId::proportional(96.0), th.dim);
             }
         }
-        let mut y = left.top();
-        let x = left.right() + 32.0;
+        let (x, mut y) = if below { (left.left(), left.bottom() + 24.0) } else { (left.right() + 32.0, left.top()) };
         for (k, v) in &m.player.info.tags {
-            painter.text(pos2(x, y), Align2::LEFT_TOP, k, FontId::proportional(13.0), th.dim);
-            painter.text(pos2(x + 110.0, y), Align2::LEFT_TOP, v, FontId::proportional(16.0), th.text);
+            ui.painter_at(stage).text(pos2(x, y), Align2::LEFT_TOP, k, FontId::proportional(13.0), th.dim);
+            ui.painter_at(stage).text(pos2(x + 110.0, y), Align2::LEFT_TOP, v, FontId::proportional(16.0), th.text);
             y += 28.0;
         }
     }
@@ -1584,17 +1648,38 @@ fn media_ui(ui: &mut egui::Ui, ctx: &egui::Context, m: &mut MediaView, volume: f
         p.text(pos2(stage.left() + 12.0, stage.bottom() - 12.0), Align2::LEFT_BOTTOM, e, FontId::proportional(13.0), th.error);
     }
     ui.allocate_rect(full, Sense::hover());
-    new_volume
+    (new_volume, play)
 }
 
-/// The Markdown viewer's place in egui_commonmark's cache (its search lives there).
-fn markdown_id() -> egui::Id {
-    egui::Id::unique("lister_markdown")
-}
 
 #[cfg(test)]
 mod scroll_tests {
     use super::*;
+
+    /// When a song plays to the end the next one in the list starts; after
+    /// the last, nothing.
+    #[test]
+    fn a_finished_song_goes_on_to_the_next() {
+        let ctx = egui::Context::default();
+        let tracks: Vec<PathBuf> = ["a.mp3", "b.mp3", "c.mp3"].iter().map(PathBuf::from).collect();
+        let mut list = crate::playlist::Playlist::new(PathBuf::from("/nowhere"), tracks, 1);
+        let mut m = MediaView { player: Player::failed(Path::new("b.mp3"), false, String::new()), tex: None, cover: None, cover_rx: None };
+        let frame = |m: &mut MediaView, list: &mut crate::playlist::Playlist| {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 600.0))), ..Default::default() };
+            let mut play = None;
+            ctx.run_ui(input, |root| {
+                egui::CentralPanel::default().show(root, |ui| play = media_ui(ui, &ctx, m, 1.0, Some(list)).1);
+            })
+            .drop_without_applying_deltas();
+            play
+        };
+        assert_eq!(frame(&mut m, &mut list), None, "still playing");
+        m.player.ended = true;
+        assert_eq!(frame(&mut m, &mut list), Some(2));
+        list.current = 2;
+        m.player.ended = true;
+        assert_eq!(frame(&mut m, &mut list), None, "the last song");
+    }
 
     /// Draws a big picture zoomed in, `frames` times, moving by keys between frames.
     #[test]

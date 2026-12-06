@@ -442,37 +442,117 @@ impl App {
     }
 
     /// The viewer on `path`. Pictures in a pane get the strip of the other
-    /// pictures there; `old` is the strip shown so far, whose thumbnails are
-    /// kept when it's the same folder.
-    fn open_lister(&mut self, path: &Path, mode: crate::lister_load::Mode, old: Option<crate::thumbs::Strip>) {
+    /// pictures there, songs the list of the other songs; `old` is the viewer
+    /// shown so far, whose strip or list is kept when it's the same folder.
+    fn open_lister(&mut self, path: &Path, mode: crate::lister_load::Mode, old: Option<crate::lister::Lister>) {
+        let folder = self.lister_folder();
+        self.lister = Some(self.new_lister(path, mode, old, folder.as_ref()));
+    }
+
+    /// The folder the viewer's file is in and its files, in the active pane's
+    /// order: what N/P, the picture strip and the playlist go through. None on
+    /// the stack or in an archive.
+    pub(crate) fn lister_folder(&self) -> Option<(PathBuf, Vec<PathBuf>)> {
+        let pane = &self.panes[self.active];
+        (!self.on_stack() && pane.archive.is_none()).then(|| (pane.path.clone(), pane.entries.iter().filter(|e| !e.is_dir).map(|e| e.path.clone()).collect()))
+    }
+
+    /// A viewer on `path`, with the strip of the other pictures in `folder`,
+    /// or the list of its other songs. `old` is the viewer shown so far: its
+    /// strip or list is kept when it's the same folder, and its window.
+    pub(crate) fn new_lister(&self, path: &Path, mode: crate::lister_load::Mode, old: Option<crate::lister::Lister>, folder: Option<&(PathBuf, Vec<PathBuf>)>) -> crate::lister::Lister {
+        // The old one goes first, so its music stops before the next starts.
+        let (old_strip, old_list, uid, detached) = match old {
+            Some(mut l) => (l.strip.take(), l.playlist.take(), l.uid, l.detached),
+            None => (None, None, egui::Id::unique("lister"), false),
+        };
         let mut l = crate::lister::Lister::open(path, mode, self.settings.lister_wrap, self.settings.lister_plugins.clone());
+        l.uid = uid;
+        l.detached = detached;
         l.show_strip = self.settings.lister_strip;
         l.show_map = self.settings.lister_map;
-        let pane = &self.panes[self.active];
-        if !self.on_stack() && pane.archive.is_none() && crate::thumbs::is_picture(path) {
-            let pictures: Vec<PathBuf> = pane.entries.iter().filter(|e| !e.is_dir && crate::thumbs::is_picture(&e.path)).map(|e| e.path.clone()).collect();
+        let Some((dir, files)) = folder else { return l };
+        if crate::thumbs::is_picture(path) {
+            let pictures: Vec<PathBuf> = files.iter().filter(|p| crate::thumbs::is_picture(p)).cloned().collect();
             if let Some(current) = pictures.iter().position(|p| p == path) {
-                l.strip = Some(match old {
-                    Some(mut s) if s.folder == pane.path => {
+                l.strip = Some(match old_strip {
+                    Some(mut s) if s.folder == *dir => {
                         s.update(pictures, current);
                         s
                     }
-                    _ => crate::thumbs::Strip::new(pane.path.clone(), pictures, current),
+                    _ => crate::thumbs::Strip::new(dir.clone(), pictures, current),
                 });
             }
         }
-        self.lister = Some(l);
+        if crate::playlist::is_music(path) {
+            let tracks: Vec<PathBuf> = files.iter().filter(|p| crate::playlist::is_music(p)).cloned().collect();
+            if let Some(current) = tracks.iter().position(|p| p == path) {
+                l.playlist = Some(match old_list {
+                    Some(mut p) if p.folder == *dir => {
+                        p.update(tracks, current);
+                        p
+                    }
+                    _ => crate::playlist::Playlist::new(dir.clone(), tracks, current),
+                });
+            }
+        }
+        l
     }
 
-    /// A picture clicked in the viewer's strip.
-    pub(crate) fn lister_show_picture(&mut self, i: usize) {
-        let Some(strip) = self.lister.as_mut().and_then(|l| l.strip.take()) else { return };
-        let Some(path) = strip.pictures.get(i).cloned() else { return };
+    /// The viewer's Detach button: it goes on in a window of its own, with the
+    /// folder as it is now, and Duopane's window shows the panes again.
+    pub(crate) fn detach_lister(&mut self) {
+        let Some(mut l) = self.lister.take() else { return };
+        self.detached_count += 1;
+        l.detach(egui::Id::unique(("lister", self.detached_count)));
+        let folder = self.lister_folder();
+        self.detached.push(crate::app::Detached { viewport: egui::ViewportId::from_hash_of(l.uid), lister: l, folder, volume: self.state.volume });
+    }
+
+    /// Which file a viewer in a window of its own goes on to: as in Duopane's
+    /// window, but through the folder it was detached with, leaving the panes alone.
+    pub(crate) fn detached_next(d: &crate::app::Detached, action: &crate::lister::ListerAction) -> Option<(PathBuf, crate::lister_load::Mode)> {
+        use crate::lister::ListerAction as A;
+        let l = &d.lister;
+        let step = |i: Option<usize>, dir: isize| i.and_then(|i| i.checked_add_signed(dir));
+        let path = match action {
+            A::Show(i) => l.strip.as_ref().and_then(|s| s.pictures.get(*i).cloned()),
+            A::Track(i) => l.playlist.as_ref().and_then(|p| p.tracks.get(*i).cloned()),
+            A::Next | A::Prev => {
+                let dir = if *action == A::Next { 1 } else { -1 };
+                match (&l.playlist, &d.folder) {
+                    // Music steps through the songs only.
+                    (Some(p), _) => step(Some(p.current), dir).and_then(|i| p.tracks.get(i).cloned()),
+                    (None, Some((_, files))) => step(files.iter().position(|f| *f == l.path), dir).and_then(|i| files.get(i).cloned()),
+                    (None, None) => None,
+                }
+            }
+            A::None | A::Close | A::Detach => None,
+        }?;
+        let hex = l.mode == crate::lister_load::Mode::Hex && matches!(action, A::Next | A::Prev);
+        Some((path, if hex { l.mode } else { crate::lister_load::Mode::Auto }))
+    }
+
+    /// A song picked in the viewer's playlist, or the next one when a song ends.
+    pub(crate) fn lister_play_track(&mut self, i: usize) {
+        let Some(path) = self.lister.as_ref().and_then(|l| l.playlist.as_ref()).and_then(|p| p.tracks.get(i).cloned()) else { return };
         let pane = &mut self.panes[self.active];
         if let Some(at) = pane.entries.iter().position(|e| e.path == path) {
             pane.set_cursor(at);
         }
-        self.open_lister(&path, crate::lister_load::Mode::Auto, Some(strip));
+        let old = self.lister.take();
+        self.open_lister(&path, crate::lister_load::Mode::Auto, old);
+    }
+
+    /// A picture clicked in the viewer's strip.
+    pub(crate) fn lister_show_picture(&mut self, i: usize) {
+        let Some(path) = self.lister.as_ref().and_then(|l| l.strip.as_ref()).and_then(|s| s.pictures.get(i).cloned()) else { return };
+        let pane = &mut self.panes[self.active];
+        if let Some(at) = pane.entries.iter().position(|e| e.path == path) {
+            pane.set_cursor(at);
+        }
+        let old = self.lister.take();
+        self.open_lister(&path, crate::lister_load::Mode::Auto, old);
     }
 
     /// Lister N / P: view the next or previous file in the folder.
@@ -499,6 +579,14 @@ impl App {
             self.lister = Some(l);
             return;
         }
+        // Music steps through the songs only (past the cover pictures and such).
+        if let Some(list) = self.lister.as_ref().and_then(|l| l.playlist.as_ref()) {
+            let i = list.current as isize + dir;
+            if i >= 0 && (i as usize) < list.tracks.len() {
+                self.lister_play_track(i as usize);
+            }
+            return;
+        }
         let pane = &mut self.panes[self.active];
         let n = pane.entries.len() as isize;
         let mut i = pane.cursor as isize;
@@ -514,7 +602,7 @@ impl App {
         pane.set_cursor(i as usize);
         let virt = pane.entries[i as usize].path.clone();
         let Some(path) = self.materialize(&virt) else { return };
-        let old = self.lister.as_mut().and_then(|l| l.strip.take());
+        let old = self.lister.take();
         self.open_lister(&path, mode, old);
     }
 
@@ -1999,6 +2087,34 @@ fn fill_placeholders(template: &str, values: &[(&str, String)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A detached viewer steps through the folder it was detached with (songs
+    /// through the songs only), and stops at either end.
+    #[test]
+    fn a_detached_viewer_steps_through_its_folder() {
+        use crate::lister::{Lister, ListerAction as A};
+        let dir = PathBuf::from("/nowhere");
+        let files: Vec<PathBuf> = ["a.txt", "b.mp3", "c.jpg", "d.mp3"].iter().map(|f| dir.join(f)).collect();
+        let viewer = |at: usize| {
+            let mut lister = Lister::open(&files[at], crate::lister_load::Mode::Auto, false, Vec::new());
+            lister.detach(egui::Id::unique(("lister", 1)));
+            crate::app::Detached { viewport: egui::ViewportId::from_hash_of(1), lister, folder: Some((dir.clone(), files.clone())), volume: 1.0 }
+        };
+        let next = |d: &crate::app::Detached, a: A| App::detached_next(d, &a).map(|(p, _)| p);
+        let d = viewer(0);
+        assert_eq!(next(&d, A::Next), Some(files[1].clone()));
+        assert_eq!(next(&d, A::Prev), None, "the first file");
+        let mut d = viewer(1);
+        let songs = vec![files[1].clone(), files[3].clone()];
+        d.lister.playlist = Some(crate::playlist::Playlist::new(dir.clone(), songs, 0));
+        assert_eq!(next(&d, A::Next), Some(files[3].clone()), "past the picture, to the next song");
+        assert_eq!(next(&d, A::Track(1)), Some(files[3].clone()));
+        assert_eq!(next(&d, A::Close), None);
+        // Detached from the stack or an archive: nothing to step through.
+        let mut d = viewer(2);
+        d.folder = None;
+        assert_eq!(next(&d, A::Next), None);
+    }
 
     #[cfg(unix)]
     #[test]
