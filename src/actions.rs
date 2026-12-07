@@ -1771,7 +1771,12 @@ impl App {
         }
         self.modal = Some(Modal::Confirm {
             title: tr!("stack-clear-title"),
-            message: tr!("stack-clear-question", count = n),
+            message: if self.stack_copying.is_empty() {
+                tr!("stack-clear-question", count = n)
+            } else {
+                // Clearing doesn't reach into a copy already under way: say so.
+                format!("{} {}", tr!("stack-clear-question", count = n), tr!("stack-clear-copying"))
+            },
             buttons: vec![(tr!("stack-clear"), Some(crate::app::Confirmed::ClearStack)), (tr!("cancel"), None)],
             focus: 0,
         });

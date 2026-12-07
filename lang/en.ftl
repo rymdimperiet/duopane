@@ -44,6 +44,7 @@ stack-hint = Ctrl+↓ add   Ctrl+Tab go here
 stack-clear = Clear
 stack-clear-tip = Empty stack (Ctrl+Shift+G; the files stay where they are)
 stack-not-found = not found
+on-the-stack = On the stack
 stack-take-off-tip = Remove from stack (the file stays where it is)
 stack-name-taken = ⚠ { $folder } already has "{ $name }"
 stack-already-there = ✓ Already in { $folder }
@@ -338,6 +339,7 @@ stack-clear-question =
         [one] 1 item
        *[other] { $count } items
     } off the stack? The files aren't touched.
+stack-clear-copying = Copies already started go on.
 compare-same = The folders match
 copy-as = Copy "{ $name }" as:
 copy-as-hint = New name

@@ -5,7 +5,8 @@ use crate::i18n::tr;
 use crate::pane::{human_size, Pane, SortKey};
 use crate::settings::ColumnWidths;
 use crate::theme;
-use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Key, Sense, Stroke};
+use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Key, Rect, Sense, Stroke};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -192,13 +193,14 @@ impl App {
                 let actions = &mut self.actions;
                 let quick_view = &mut self.quick_view;
                 let (split, columns, stacked) = (self.state.pane_split, self.state.columns, self.settings.stacked_panes);
+                let on_stack: HashSet<&Path> = self.state.stack.iter().map(PathBuf::as_path).collect();
                 let rects = pane_rects(ui.max_rect(), split, stacked);
                 let panes = [(&mut left[0], b0), (&mut right[0], b1)];
                 for (idx, (pane, bookmarked)) in panes.into_iter().enumerate() {
                     let col = &mut ui.new_child(egui::UiBuilder::new().max_rect([rects.0, rects.2][idx]));
                     match quick_view {
                         Some(qv) if qv.slot == idx => qv.ui(col),
-                        _ => pane_ui(col, pane, idx, active == idx, keys, bookmarked, &mut self.state.columns, actions),
+                        _ => pane_ui(col, pane, idx, active == idx, keys, bookmarked, &on_stack, &mut self.state.columns, actions),
                     }
                 }
                 pane_divider(ui, rects.1, ui.max_rect(), stacked, &mut self.state.pane_split, actions);
@@ -281,9 +283,9 @@ fn pane_divider(ui: &mut egui::Ui, rect: egui::Rect, area: egui::Rect, stacked: 
 
 /// Draws one pane: path bar, column headers, the list and a summary line.
 /// `keys`: the keyboard is in the panes (not in the stack), so the active one's
-/// cursor shows bright.
+/// cursor shows bright. `on_stack`: what's on the stack, marked in the list.
 #[allow(clippy::too_many_arguments)]
-fn pane_ui(ui: &mut egui::Ui, pane: &mut Pane, idx: usize, active: bool, keys: bool, bookmarked: bool, set: &mut ColumnWidths, actions: &mut Vec<Action>) {
+fn pane_ui(ui: &mut egui::Ui, pane: &mut Pane, idx: usize, active: bool, keys: bool, bookmarked: bool, on_stack: &HashSet<&Path>, set: &mut ColumnWidths, actions: &mut Vec<Action>) {
     let frame = egui::Frame::default()
         .fill(theme::c().pane)
         .stroke(Stroke::new(1.0_f32, if active { theme::c().accent } else { theme::c().border }));
@@ -402,7 +404,7 @@ fn pane_ui(ui: &mut egui::Ui, pane: &mut Pane, idx: usize, active: bool, keys: b
             }
             pane.cursor_rect = None;
             for i in range {
-                row_ui(ui, pane, i, idx, active && keys, &font, &small, &widths, row_h, actions);
+                row_ui(ui, pane, i, idx, active && keys, on_stack, &font, &small, &widths, row_h, actions);
             }
         });
         pane.scroll_offset = out.state.clamped_offset().y;
@@ -647,6 +649,7 @@ fn row_ui(
     i: usize,
     idx: usize,
     active: bool,
+    on_stack: &HashSet<&Path>,
     font: &FontId,
     small: &FontId,
     widths: &ColWidths,
@@ -656,6 +659,7 @@ fn row_ui(
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click_and_drag());
     let Some(e) = pane.entries.get(i) else { return };
     let selected = pane.selected.contains(&e.name);
+    let stacked = !e.is_up() && on_stack.contains(e.path.as_path());
     let painter = ui.painter_at(rect);
     let bg = rect.shrink2(vec2(2.0, 0.0));
     if let Some(stripe) = theme::c().stripe.filter(|_| i % 2 == 1) {
@@ -673,6 +677,12 @@ fn row_ui(
         painter.rect_filled(bg, 0.0, theme::c().selected.gamma_multiply(0.12));
     } else if r.hovered() {
         painter.rect_filled(bg, 0.0, theme::c().text.gamma_multiply(0.05));
+    }
+    // On the stack: a mark down the left edge, apart from the colours, which
+    // already tell selection and kinds of file.
+    if stacked {
+        let mark = Rect::from_min_size(pos2(bg.left(), rect.top() + 3.0), vec2(3.0, rect.height() - 6.0));
+        painter.rect_filled(mark, 1.0, if bright_bar { theme::on_bar(theme::c().accent) } else { theme::c().accent });
     }
     let kind = || theme::name_color(&e.name, e.executable);
     let color = if selected {
@@ -707,10 +717,23 @@ fn row_ui(
     } else {
         r.on_hover_ui(|ui| {
             ui.label(file_tip(e, truncated, pane.archive.is_some()));
+            if stacked {
+                ui.label(egui::RichText::new(tr!("on-the-stack")).color(theme::c().accent));
+            }
         })
     };
     // Read out by screen readers.
-    crate::a11y::row(&r, || if e.is_up() { tr!("a11y-up") } else { format!("{}, {}", e.name, file_tip(e, false, pane.archive.is_some()).replace('\n', ", ")) }, Some(selected));
+    crate::a11y::row(
+        &r,
+        || {
+            if e.is_up() {
+                return tr!("a11y-up");
+            }
+            let stack = if stacked { format!(", {}", tr!("on-the-stack")) } else { String::new() };
+            format!("{}, {}{stack}", e.name, file_tip(e, false, pane.archive.is_some()).replace('\n', ", "))
+        },
+        Some(selected),
+    );
     if !e.is_dir {
         painter.with_clip_rect(c_size).text(pos2(c_size.right() - 4.0, y), Align2::RIGHT_CENTER, human_size(e.size), small.clone(), dim);
     }
@@ -1141,8 +1164,8 @@ mod tests {
                 let (l, r) = panes.split_at_mut(1);
                 let mut widths = ColumnWidths::default();
                 ui.columns(2, |cols| {
-                    pane_ui(&mut cols[0], &mut l[0], 0, true, true, false, &mut widths, actions);
-                    pane_ui(&mut cols[1], &mut r[0], 1, false, true, false, &mut widths, actions);
+                    pane_ui(&mut cols[0], &mut l[0], 0, true, true, false, &HashSet::new(), &mut widths, actions);
+                    pane_ui(&mut cols[1], &mut r[0], 1, false, true, false, &HashSet::new(), &mut widths, actions);
                 });
             });
             drag_label(ctx);
@@ -1281,6 +1304,43 @@ mod tests {
     }
 
 
+    /// What's on the stack gets a mark at the left edge of its row, and
+    /// nothing else does.
+    #[test]
+    fn stacked_items_are_marked() {
+        let base = std::env::temp_dir().join(format!("duopane-stackmark-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            std::fs::write(base.join(name), b"").unwrap();
+        }
+        let mut pane = Pane::new(&base, false, false, SortKey::Name, true);
+        while pane.is_loading() {
+            let _ = pane.poll_loading();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let stacked = base.join("b.txt");
+        let ctx = egui::Context::default();
+        let marks = |on_stack: &HashSet<&Path>, pane: &mut Pane| {
+            let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 400.0))), ..Default::default() };
+            let out = ctx.run_ui(input, |root| {
+                egui::CentralPanel::default().show(root, |ui| {
+                    pane_ui(ui, pane, 0, false, true, false, on_stack, &mut ColumnWidths::default(), &mut Vec::new());
+                });
+            });
+            let n = out
+                .shapes
+                .iter()
+                .filter(|c| matches!(&c.shape, egui::Shape::Rect(r) if r.fill == theme::c().accent && (r.rect.width() - 3.0).abs() < 0.01))
+                .count();
+            out.drop_without_applying_deltas();
+            n
+        };
+        assert_eq!(marks(&HashSet::new(), &mut pane), 0);
+        assert_eq!(marks(&HashSet::from([stacked.as_path()]), &mut pane), 1, "just b.txt");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn coming_back_up_keeps_the_folder_in_place() {
         let base = std::env::temp_dir().join(format!("duopane-scrollback-{}", std::process::id()));
@@ -1361,8 +1421,8 @@ mod tests {
                 let (l, r) = panes.split_at_mut(1);
                 let mut widths = ColumnWidths::default();
                 ui.columns(2, |cols| {
-                    pane_ui(&mut cols[0], &mut l[0], 0, true, true, false, &mut widths, &mut actions);
-                    pane_ui(&mut cols[1], &mut r[0], 1, false, true, false, &mut widths, &mut actions);
+                    pane_ui(&mut cols[0], &mut l[0], 0, true, true, false, &HashSet::new(), &mut widths, &mut actions);
+                    pane_ui(&mut cols[1], &mut r[0], 1, false, true, false, &HashSet::new(), &mut widths, &mut actions);
                 });
             });
         });

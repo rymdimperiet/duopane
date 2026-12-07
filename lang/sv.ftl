@@ -33,6 +33,7 @@ stack-hint = Ctrl+↓ lägg till   Ctrl+Tab gå hit
 stack-clear = Töm
 stack-clear-tip = Töm högen (Ctrl+Shift+G; filerna ligger kvar där de är)
 stack-not-found = finns inte
+on-the-stack = På stacken
 stack-take-off-tip = Ta bort från högen (filen ligger kvar där den är)
 stack-name-taken = ⚠ { $folder } har redan "{ $name }"
 stack-already-there = ✓ Ligger redan i { $folder }
@@ -327,6 +328,7 @@ stack-clear-question =
         [one] 1 objekt
        *[other] { $count } objekt
     } från högen? Filerna rörs inte.
+stack-clear-copying = Kopiering som redan har börjat fortsätter.
 compare-same = Mapparna stämmer överens
 copy-as = Kopiera "{ $name }" som:
 copy-as-hint = Nytt namn

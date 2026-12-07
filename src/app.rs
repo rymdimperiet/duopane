@@ -702,6 +702,14 @@ impl App {
                     if plain && searching && key == Key::Space {
                         continue;
                     }
+                    // While typing a name to jump to, ↓ / ↑ go to the next or previous
+                    // name that matches, and the search goes on.
+                    if plain && !modifiers.shift && searching && matches!(key, Key::ArrowDown | Key::ArrowUp) {
+                        let q = self.quick.clone();
+                        self.panes[self.active].quick_step(&q, if key == Key::ArrowDown { 1 } else { -1 });
+                        self.quick_at = Instant::now();
+                        continue;
+                    }
                     if plain && self.move_key(key, modifiers.shift) {
                         self.quick.clear();
                         searching = false;

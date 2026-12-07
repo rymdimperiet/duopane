@@ -839,6 +839,23 @@ impl Pane {
         }
     }
 
+    /// ↓ / ↑ while typing a name to jump to: the next (or previous, `dir` -1)
+    /// name that matches as `quick_find` does, round to the start at the end.
+    /// Stays put when there's no other.
+    pub fn quick_step(&mut self, prefix: &str, dir: isize) {
+        let p = prefix.to_lowercase();
+        let starts: Vec<usize> = (0..self.entries.len()).filter(|&i| self.entries[i].name.to_lowercase().starts_with(&p)).collect();
+        let hits = if starts.is_empty() { (0..self.entries.len()).filter(|&i| self.entries[i].name.to_lowercase().contains(&p)).collect() } else { starts };
+        let next = if dir > 0 {
+            hits.iter().find(|&&i| i > self.cursor).or(hits.first())
+        } else {
+            hits.iter().rev().find(|&&i| i < self.cursor).or(hits.last())
+        };
+        if let Some(&i) = next {
+            self.set_cursor(i);
+        }
+    }
+
     /// (folders, files, selected count, selected bytes)
     /// Folders, files, how many are selected and their size together. The last
     /// is true while selected folders are still being counted (see `count_folders`).
@@ -1347,6 +1364,37 @@ pub fn human_size(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ↓ / ↑ while typing a name go round the names that match.
+    #[test]
+    fn stepping_through_names_that_match() {
+        let dir = std::env::temp_dir().join(format!("duopane-quickstep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for name in ["Anna", "John 1", "Mary", "John 2", "Johnny"] {
+            std::fs::create_dir_all(dir.join(name)).unwrap();
+        }
+        let mut p = Pane::new(&dir, false, false, SortKey::Name, true);
+        while p.is_loading() {
+            let _ = p.poll_loading();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let at = |p: &Pane| p.entries[p.cursor].name.clone();
+        assert!(p.quick_find("john"));
+        assert_eq!(at(&p), "John 1");
+        p.quick_step("john", 1);
+        assert_eq!(at(&p), "John 2");
+        p.quick_step("john", 1);
+        assert_eq!(at(&p), "Johnny");
+        p.quick_step("john", 1);
+        assert_eq!(at(&p), "John 1", "round to the first");
+        p.quick_step("john", -1);
+        assert_eq!(at(&p), "Johnny", "and back to the last");
+        // Only one that matches: it stays there.
+        p.quick_find("mary");
+        p.quick_step("mary", 1);
+        assert_eq!(at(&p), "Mary");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn natural_sorting() {
