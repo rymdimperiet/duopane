@@ -523,6 +523,7 @@ cmd-then-sort-extension = Andra sortering: typ
 cmd-then-sort-modified = Andra sortering: datum
 cmd-then-sort-size = Andra sortering: storlek
 cmd-cancel-job = Avbryt filåtgärden
+cmd-show-queue = Visa kön
 cmd-edit-settings = Redigera inställningsfilen
 cmd-reload-settings = Läs om inställningsfilen
 cmd-font-bigger = Större text
@@ -569,6 +570,8 @@ keybar-nothing-held = Inga kommandon på F-tangenterna eller siffrorna med { $ke
 update-out = Duopane { $version } har kommit
 update-tip = Öppna nedladdningssidan
 job-queued = +{ $count } i kö
+queue-show-tip = Klicka för att se vad som återstår
+queue-nothing = Inga filåtgärder pågår
 quick-find = Sök: { $text }
 divider-tip =
     Dra för att flytta. Dubbelklick: tillbaka till mitten.

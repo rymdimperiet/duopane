@@ -218,11 +218,7 @@ impl SearchDialog {
                     let mut job = egui::text::LayoutJob::default();
                     text.append_to(&mut job, ui.style(), egui::FontSelection::Default, egui::Align::Center);
                     egui::RichText::new(*key).small().color(on(th.dim)).append_to(&mut job, ui.style(), egui::FontSelection::Default, egui::Align::Center);
-                    let mut button = egui::Button::new(job);
-                    if self.button == Some(b) {
-                        button = button.fill(th.cursor).stroke(egui::Stroke::new(1.0_f32, th.accent));
-                    }
-                    if ui.add_enabled(n > 0 || b == 2, button).clicked() {
+                    if crate::dialogs::add_button(ui, n > 0 || b == 2, egui::Button::new(job), self.button == Some(b)).clicked() {
                         outcome = self.press(b);
                     }
                 }

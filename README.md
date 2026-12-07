@@ -64,7 +64,8 @@ Ctrl+Y) redoes what was undone, under the same rules.
 
 **Copy and move** run in the background and queue up. When a name is taken, the
 job pauses with Double Commander's choices (Overwrite, Skip, Rename, Overwrite
-All Older, Compare by content…). Focus starts on Skip.
+All Older, Compare by content…). Focus starts on Skip. A click on the
+progress bar (or Ctrl+J) lists what's left, job by job.
 
 **Clipboard and drag and drop** work with other apps on Wayland. Drops open the
 Copy dialog instead of acting directly. On X11, dragging out needs

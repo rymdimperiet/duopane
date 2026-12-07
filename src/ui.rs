@@ -145,6 +145,11 @@ impl App {
                     .fill(theme::c().header)
                     .inner_margin(egui::Margin::symmetric(12, 6))
                     .show(ui, |ui| {
+                if self.job.is_none() {
+                    self.queue_open = false;
+                } else if self.queue_open {
+                    self.queue_list(ui);
+                }
                 ui.horizontal(|ui| {
                     if let Some(job) = &self.job {
                         let text = if job.in_bytes {
@@ -152,7 +157,13 @@ impl App {
                         } else {
                             tr!("job-progress", job = &job.label, done = job.done.to_string(), total = job.total.to_string())
                         };
-                        ui.add(egui::ProgressBar::new(job.fraction()).desired_width(320.0).text(text));
+                        // A click on the bar opens up the list of what's left.
+                        let bar = ui.add(egui::ProgressBar::new(job.fraction()).desired_width(320.0).text(text));
+                        let bar = ui.interact(bar.rect, bar.id.with("open"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                        let bar = if self.queue_open { bar } else { bar.on_hover_text(tr!("queue-show-tip")) };
+                        if bar.clicked() {
+                            self.actions.push(Action::RunId("show_queue"));
+                        }
                         let current = Path::new(&job.current)
                             .file_name()
                             .map(|n| n.to_string_lossy().into_owned())
@@ -175,6 +186,39 @@ impl App {
                 });
                     });
             });
+    }
+
+    /// What the running job has left and the jobs queued after it, above the
+    /// progress bar. Scrolls when long; only the rows in view are drawn.
+    fn queue_list(&self, ui: &mut egui::Ui) {
+        let Some(job) = &self.job else { return };
+        let th = theme::c();
+        let queued: Vec<(String, Vec<PathBuf>)> = self.queue.iter().map(|(spec, _)| (spec.label(false), spec.items())).collect();
+        // Headings and items in one list, so a long queue can scroll as one.
+        let mut rows: Vec<(&str, Option<&Path>)> = vec![(job.label.as_str(), None)];
+        rows.extend(job.left().iter().map(|p| ("", Some(p.as_path()))));
+        for (label, items) in &queued {
+            rows.push((label.as_str(), None));
+            rows.extend(items.iter().map(|p| ("", Some(p.as_path()))));
+        }
+        let first = rows.iter().position(|r| r.1.is_some());
+        let row_h = ui.text_style_height(&egui::TextStyle::Body) + 2.0;
+        ui.set_min_width(320.0);
+        egui::ScrollArea::vertical().id_salt("queue_list").max_height(row_h * 12.0).auto_shrink([false, true]).show_rows(ui, row_h, rows.len(), |ui, range| {
+            for i in range {
+                let (label, path) = rows[i];
+                let Some(path) = path else {
+                    ui.label(egui::RichText::new(label).color(th.dim).small());
+                    continue;
+                };
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
+                // The first item is the one being worked on.
+                let now = Some(i) == first;
+                let text = egui::RichText::new(if now { format!("▶ {name}") } else { format!("   {name}") });
+                ui.add(egui::Label::new(if now { text.color(th.accent) } else { text }).truncate()).on_hover_text(path.display().to_string());
+            }
+        });
+        ui.separator();
     }
 
     pub(crate) fn panes_ui(&mut self, root: &mut egui::Ui) {

@@ -154,6 +154,27 @@ pub(crate) fn dialog<'a>(ctx: &egui::Context, title: &str) -> egui::Window<'a> {
         .anchor(Align2::CENTER_TOP, vec2(0.0, dialog_top(ctx)))
 }
 
+/// A button for a dialog's row of answers. They share a minimum width, so a
+/// short "OK" is as wide as "Cancel" and the row looks even; longer labels
+/// still grow to fit.
+pub(crate) fn dialog_button<'a>(ui: &egui::Ui, text: impl Into<egui::WidgetText>) -> egui::Button<'a> {
+    let size = egui::TextStyle::Body.resolve(ui.style()).size;
+    egui::Button::new(text).min_size(vec2(6.0 * size, 0.0))
+}
+
+/// Adds a button, filled and outlined when it has the keyboard focus. The
+/// outline is drawn over the button rather than set on it: egui makes room for
+/// a button's own outline by trimming its margin, and only while hovered, so a
+/// set one made the button shrink under the mouse and the dialog jump.
+pub(crate) fn add_button(ui: &mut egui::Ui, enabled: bool, button: egui::Button, focused: bool) -> egui::Response {
+    let th = theme::c();
+    let r = ui.add_enabled(enabled, if focused { button.fill(th.cursor) } else { button });
+    if focused {
+        ui.painter().rect_stroke(r.rect, 0.0, egui::Stroke::new(1.0_f32, th.accent), egui::StrokeKind::Inside);
+    }
+    r
+}
+
 fn enter_esc(ctx: &egui::Context) -> (bool, bool) {
     ctx.input_mut(|i| (i.consume_key(Modifiers::NONE, Key::Enter), i.consume_key(Modifiers::NONE, Key::Escape)))
 }
@@ -219,10 +240,10 @@ impl App {
                     }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        if ui.button(tr!("ok")).clicked() {
+                        if ui.add(dialog_button(ui, tr!("ok"))).clicked() {
                             input_ok = true;
                         }
-                        if ui.button(tr!("cancel")).clicked() {
+                        if ui.add(dialog_button(ui, tr!("cancel"))).clicked() {
                             close = true;
                         }
                         ui.label(egui::RichText::new(tr!("input-hint")).color(theme::c().dim).small());
@@ -247,14 +268,9 @@ impl App {
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         for (i, (label, _)) in buttons.iter().enumerate() {
-                            let b = if i == *focus {
-                                egui::Button::new(egui::RichText::new(label.as_str()).strong().color(theme::on_bar(theme::c().text)))
-                                    .fill(theme::c().cursor)
-                                    .stroke(egui::Stroke::new(1.0_f32, theme::c().accent))
-                            } else {
-                                egui::Button::new(label.as_str())
-                            };
-                            if ui.add(b).clicked() {
+                            let focused = i == *focus;
+                            let text = if focused { egui::RichText::new(label.as_str()).strong().color(theme::on_bar(theme::c().text)) } else { egui::RichText::new(label.as_str()) };
+                            if add_button(ui, true, dialog_button(ui, text), focused).clicked() {
                                 chosen = Some(i);
                             }
                         }
@@ -313,7 +329,7 @@ impl App {
                         ui.label(text.as_str());
                     });
                     ui.add_space(8.0);
-                    if ui.button(tr!("close")).clicked() {
+                    if ui.add(dialog_button(ui, tr!("close"))).clicked() {
                         close = true;
                     }
                 });
@@ -410,10 +426,10 @@ impl App {
                     }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        if ui.add_enabled(ok, egui::Button::new(tr!("batch-rename"))).clicked() {
+                        if ui.add_enabled(ok, dialog_button(ui, tr!("batch-rename"))).clicked() {
                             batch_ok = true;
                         }
-                        if ui.button(tr!("cancel")).clicked() {
+                        if ui.add(dialog_button(ui, tr!("cancel"))).clicked() {
                             close = true;
                         }
                         ui.label(egui::RichText::new(tr!("batch-hint")).color(th.dim).small());
@@ -473,10 +489,10 @@ impl App {
                     }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        if ui.button(tr!("pack-button")).clicked() {
+                        if ui.add(dialog_button(ui, tr!("pack-button"))).clicked() {
                             pack_ok = true;
                         }
-                        if ui.button(tr!("cancel")).clicked() {
+                        if ui.add(dialog_button(ui, tr!("cancel"))).clicked() {
                             close = true;
                         }
                         ui.label(egui::RichText::new(tr!("pack-hint")).color(th.dim).small());
@@ -505,10 +521,10 @@ impl App {
                     }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        if ui.button(tr!("unpack-button")).clicked() {
+                        if ui.add(dialog_button(ui, tr!("unpack-button"))).clicked() {
                             unpack_ok = true;
                         }
-                        if ui.button(tr!("cancel")).clicked() {
+                        if ui.add(dialog_button(ui, tr!("cancel"))).clicked() {
                             close = true;
                         }
                     });
@@ -680,7 +696,7 @@ impl App {
                         changed |= file_colors(ui, &mut self.settings);
                     });
                     ui.add_space(6.0);
-                    if ui.button(tr!("close")).clicked() {
+                    if ui.add(dialog_button(ui, tr!("close"))).clicked() {
                         close = true;
                     }
                 });
@@ -912,11 +928,7 @@ impl ConflictDialog {
                     let enabled = !matches!(choice, Choice::Compare) || self.can_compare();
                     let label = if matches!(choice, Choice::Other) { format!("{} {}", tr(label), if self.more { "▴" } else { "▾" }) } else { tr(label) };
                     let label = if i == self.focus { egui::RichText::new(label).color(theme::on_bar(theme::c().text)) } else { egui::RichText::new(label) };
-                    let mut b = egui::Button::new(label).min_size(vec2(w, 30.0));
-                    if i == self.focus {
-                        b = b.fill(theme::c().cursor).stroke(egui::Stroke::new(1.0_f32, theme::c().accent));
-                    }
-                    let mut r = ui.add_enabled(enabled, b);
+                    let mut r = add_button(ui, enabled, egui::Button::new(label).min_size(vec2(w, 30.0)), i == self.focus);
                     if i >= 9 {
                         r = r.on_hover_text(tr(MORE_HINTS[i - 9]));
                     }
@@ -988,10 +1000,10 @@ impl ConflictDialog {
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.add_enabled(!bad, egui::Button::new(tr!("ok"))).clicked() {
+                if ui.add_enabled(!bad, dialog_button(ui, tr!("ok"))).clicked() {
                     ok = true;
                 }
-                if ui.button(tr!("back")).clicked() {
+                if ui.add(dialog_button(ui, tr!("back"))).clicked() {
                     back = true;
                 }
             });
@@ -1472,10 +1484,10 @@ fn welcome_ui(ctx: &egui::Context) -> Option<bool> {
         ui.label(egui::RichText::new(tr!("welcome-again")).color(th.dim));
         ui.add_space(12.0);
         ui.horizontal(|ui| {
-            if ui.button(tr!("welcome-start")).clicked() {
+            if ui.add(dialog_button(ui, tr!("welcome-start"))).clicked() {
                 pressed = Some(false);
             }
-            if ui.button(tr!("welcome-appearance")).clicked() {
+            if ui.add(dialog_button(ui, tr!("welcome-appearance"))).clicked() {
                 pressed = Some(true);
             }
         });
@@ -1530,7 +1542,7 @@ fn about_ui(ctx: &egui::Context, update: Option<&crate::update::Release>) -> boo
                 ui.add_space(6.0);
                 ui.label(egui::RichText::new(tr!("about-licence")).small().color(th.dim));
                 ui.add_space(12.0);
-                if ui.button(tr!("close")).clicked() {
+                if ui.add(dialog_button(ui, tr!("close"))).clicked() {
                     close = true;
                 }
                 ui.add_space(8.0);
@@ -1634,6 +1646,24 @@ mod tests {
         assert!(frame(&mut st, vec![key(Key::Escape, Modifiers::NONE)]).0);
     }
 
+    /// The focused button keeps its size under the mouse, so the dialog
+    /// around it doesn't jump.
+    #[test]
+    fn focused_button_keeps_its_size_when_hovered() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, &crate::settings::Settings::default());
+        let frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 400.0))), events, ..Default::default() };
+            let mut rect = egui::Rect::NOTHING;
+            ctx.run_ui(input, |ui| rect = add_button(ui, true, egui::Button::new(egui::RichText::new("Clear").strong()), true).rect).drop_without_applying_deltas();
+            rect
+        };
+        let idle = frame(vec![]);
+        frame(vec![egui::Event::PointerMoved(idle.center())]);
+        let hovered = frame(vec![egui::Event::PointerMoved(idle.center())]);
+        assert_eq!(idle.size(), hovered.size());
+    }
+
     /// Opens the conflict dialog, presses `keys` one frame each, and returns the
     /// answer it gave (if any).
     fn press(keys: &[Key]) -> Option<Reply> {
@@ -1729,3 +1759,4 @@ mod tests {
         assert_eq!(press(&[Key::ArrowDown, Key::ArrowRight, Key::Enter]), None);
     }
 }
+

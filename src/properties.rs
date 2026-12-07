@@ -101,10 +101,10 @@ impl Properties {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 let label = if self.changed() { tr!("props-apply") } else { tr!("close") };
-                if ui.button(label).clicked() {
+                if ui.add(crate::dialogs::dialog_button(ui, label)).clicked() {
                     ok = true;
                 }
-                if self.changed() && ui.button(tr!("cancel")).clicked() {
+                if self.changed() && ui.add(crate::dialogs::dialog_button(ui, tr!("cancel"))).clicked() {
                     out = Outcome::Close;
                 }
                 let hint = if self.changed() { tr!("props-hint-apply") } else { tr!("props-hint-close") };

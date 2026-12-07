@@ -165,6 +165,17 @@ pub enum JobSpec {
 }
 
 impl JobSpec {
+    /// What the job works through, in order: the list behind the progress note.
+    pub fn items(&self) -> Vec<PathBuf> {
+        match self {
+            JobSpec::Transfer { items, .. } => items.iter().map(|(s, _)| s.clone()).collect(),
+            JobSpec::Delete { paths, .. } => paths.clone(),
+            JobSpec::Pack { sources, .. } => sources.clone(),
+            JobSpec::Unpack { archives, .. } => archives.clone(),
+            JobSpec::Extract { items, .. } => items.iter().map(PathBuf::from).collect(),
+        }
+    }
+
     /// What the job is doing ("Copying 3 items"), or once `done`, what it did ("Copied 3 items").
     pub fn label(&self, done: bool) -> String {
         let key = |going: &'static str, gone: &'static str| if done { gone } else { going };
@@ -212,6 +223,8 @@ pub struct JobHandle {
     /// What a move or delete job takes away from where it was (so the stack can
     /// let go of it).
     pub moved: Vec<PathBuf>,
+    /// What the job works through, in order (see `left`).
+    pub items: Vec<PathBuf>,
     /// A copy job's sources, and the ones copied whole (nothing skipped or failed).
     pub sources: Vec<PathBuf>,
     pub copied: Vec<PathBuf>,
@@ -223,6 +236,14 @@ pub struct JobHandle {
 }
 
 impl JobHandle {
+    /// The items not done yet: the one being worked on (the file in progress is
+    /// it or inside it), then the rest. All of them until the first report.
+    pub fn left(&self) -> &[PathBuf] {
+        let now = Path::new(&self.current);
+        let at = self.items.iter().position(|i| !self.current.is_empty() && now.starts_with(i)).unwrap_or(0);
+        &self.items[at..]
+    }
+
     /// Reads new progress messages. Returns true once the job has finished.
     pub fn poll(&mut self) -> bool {
         while let Ok(msg) = self.rx.try_recv() {
@@ -266,6 +287,7 @@ pub fn start(spec: JobSpec) -> JobHandle {
         JobSpec::Transfer { mv: false, items, .. } => items.iter().map(|(s, _)| s.clone()).collect(),
         _ => Vec::new(),
     };
+    let items = spec.items();
     let c = cancel.clone();
     thread::spawn(move || run(spec, tx, c));
     JobHandle {
@@ -280,6 +302,7 @@ pub fn start(spec: JobSpec) -> JobHandle {
         finished: None,
         conflict: None,
         moved,
+        items,
         sources,
         copied: Vec::new(),
         steps: Vec::new(),
@@ -1034,6 +1057,21 @@ pub fn unique_copy_name(dst: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The list behind the progress note starts at the item being worked on,
+    /// also while it's deep inside a folder.
+    #[test]
+    fn whats_left_of_a_job() {
+        let mut h = start(JobSpec::Delete { paths: Vec::new(), permanent: true });
+        h.items = ["/a/one", "/a/two", "/a/three"].iter().map(PathBuf::from).collect();
+        assert_eq!(h.left().len(), 3, "everything, before the first report");
+        h.current = "/a/two/sub/file.txt".into();
+        assert_eq!(h.left(), &h.items[1..]);
+        h.current = "/a/three".into();
+        assert_eq!(h.left(), &h.items[2..]);
+        h.current = "/elsewhere".into();
+        assert_eq!(h.left().len(), 3);
+    }
 
     fn wait(mut h: JobHandle) -> Vec<String> {
         while !h.poll() {

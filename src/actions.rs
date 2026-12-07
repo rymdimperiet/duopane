@@ -1225,6 +1225,14 @@ impl App {
         }
     }
 
+    /// Ctrl+J: opens the progress note up into a list of what's left to do.
+    pub fn toggle_queue(&mut self) {
+        if self.job.is_none() {
+            return self.set_status(tr!("queue-nothing"), false);
+        }
+        self.queue_open = !self.queue_open;
+    }
+
     pub fn cancel_job(&mut self) {
         self.queue.clear();
         if let Some(j) = &self.job {

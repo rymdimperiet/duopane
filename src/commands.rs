@@ -126,6 +126,7 @@ pub fn builtin() -> Vec<Command> {
         cmd!("then_sort_size", ["Ctrl+Shift+6", "Ctrl+Shift+F6"], |a, _| a.then_sort_by(SortKey::Size)),
         cmd!("make_link", ["Ctrl+Shift+S"], |a, _| a.ask_link()),
         cmd!("cancel_job", [], |a, _| a.cancel_job()),
+        cmd!("show_queue", ["Ctrl+J"], |a, _| a.toggle_queue()),
         cmd!("edit_settings", ["Ctrl+Comma"], |a, _| a.edit_settings()),
         cmd!("reload_settings", [], |a, ctx| a.reload_settings(ctx)),
         cmd!("font_bigger", ["Ctrl+Plus", "Ctrl+Equals"], |a, ctx| a.change_font(ctx, 1.0)),

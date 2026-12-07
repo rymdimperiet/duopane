@@ -534,6 +534,7 @@ cmd-then-sort-extension = Second sort: type
 cmd-then-sort-modified = Second sort: date
 cmd-then-sort-size = Second sort: size
 cmd-cancel-job = Cancel file operation
+cmd-show-queue = Show queue
 cmd-edit-settings = Edit settings file
 cmd-reload-settings = Reload settings file
 cmd-font-bigger = Bigger text
@@ -580,6 +581,8 @@ keybar-nothing-held = No commands on F-keys or numbers with { $keys }
 update-out = Duopane { $version } is out
 update-tip = Open the download page
 job-queued = +{ $count } queued
+queue-show-tip = Click to see what's left
+queue-nothing = No file operations running
 quick-find = Find: { $text }
 divider-tip =
     Drag to move. Double-click: back to the middle.

@@ -137,6 +137,8 @@ pub struct App {
     pub(crate) job: Option<JobHandle>,
     /// Jobs waiting their turn; an undo's carries what it says when done.
     pub(crate) queue: VecDeque<(JobSpec, Option<(u64, String)>)>,
+    /// The progress note is opened up to list what's left (a click, or Ctrl+J).
+    pub(crate) queue_open: bool,
     pub(crate) status: Option<Status>,
     pub(crate) quick: String,
     pub(crate) quick_at: Instant,
@@ -275,6 +277,7 @@ impl App {
             },
             job: None,
             queue: VecDeque::new(),
+            queue_open: false,
             status: None,
             quick: String::new(),
             quick_at: Instant::now(),
