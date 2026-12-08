@@ -19,6 +19,7 @@
 //! - `fuzzy.rs`    – the fuzzy matcher used by "Go to" and the command palette
 //! - `search.rs`   – finding files (plocate + a live walk); the dialog is `search_ui.rs`
 //! - `docs.rs`     – the text inside PDF and Office files, for search and the viewer
+//! - `extras.rs`   – programs used when installed (ffmpeg, poppler, ...), listed in Settings
 //! - `places.rs`   – the drive menu (Alt+F1 / Alt+F2): places, drives, mounting;
 //!   Windows shares in `smb.rs`
 //! - `open_with.rs` – "Open with" (Ctrl+Enter): apps for a file from .desktop files and mimeapps.list
@@ -55,6 +56,7 @@ mod commands;
 mod crash;
 mod dialogs;
 mod docs;
+mod extras;
 mod filetypes;
 #[cfg(target_os = "linux")]
 mod filemanager1;

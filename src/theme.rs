@@ -1,6 +1,6 @@
 //! Colours, fonts and sizes.
 //!
-//! Pick a scheme and fonts in the Appearance dialog (F12). The schemes are files
+//! Pick a scheme and fonts in Settings (F12). The schemes are files
 //! (see `schemes.rs`). Single colours can be
 //! overridden in the settings file under `custom_colors`, e.g. `"folder": "#ffcc00"`.
 //! Keys: bg, pane, header, border, accent, text, dim, folder, symlink, selected,
@@ -437,7 +437,7 @@ pub fn font_families(mono_only: bool) -> &'static [String] {
 /// The weights (100–900) installed for a font family, upright normal-width faces
 /// only, lightest first. A variable font offers every hundred within its weight axis.
 pub fn font_weights(name: &str) -> Vec<u16> {
-    // Asked every frame while Appearance is open, and reading a font isn't free.
+    // Asked every frame while Settings is open, and reading a font isn't free.
     static CACHE: OnceLock<std::sync::Mutex<HashMap<String, Vec<u16>>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     if let Some(v) = cache.lock().unwrap().get(name) {

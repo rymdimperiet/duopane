@@ -28,7 +28,7 @@ impl App {
         self.status_bar(&root.ctx().clone());
     }
 
-    /// The function-key bar at the very bottom (can be hidden in Appearance).
+    /// The function-key bar at the very bottom (can be hidden in Settings).
     fn key_bar(&mut self, root: &mut egui::Ui) {
         egui::Panel::bottom("keys")
             .frame(egui::Frame::default().fill(theme::c().header).inner_margin(egui::Margin::symmetric(8, 4)))

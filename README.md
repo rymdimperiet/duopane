@@ -61,7 +61,7 @@ Shift or Ctrl for the rest). The main ones:
 | Ctrl+↓ | Add to the stack |
 | Ctrl+Shift+↑ / ↓ | Move, the other pane scrolling along (Ctrl+Shift+wheel scrolls both) |
 | Shift+F2 | Compare folders |
-| F12 | Appearance |
+| F12 | Settings |
 
 The mouse works as expected. Drag the divider or column edges to resize;
 double-click resets.
@@ -138,9 +138,10 @@ and the next start says so. Adding it to a bug report helps a lot.
 
 ## Settings
 
-`~/.config/duopane/settings.json`, opened with Ctrl+,. Appearance (F12) covers
+`~/.config/duopane/settings.json`, opened with Ctrl+,. Settings (F12) covers
 the colour scheme, accent and cursor colours, colours for kinds of file and your
-own file types, fonts, text size, striped rows, language and name sorting.
+own file types, fonts, text size, striped rows, language and name sorting. At
+the bottom it lists the [extras](#extras) and whether they're installed.
 Everything else is in the file:
 
 ```json
@@ -167,7 +168,7 @@ Everything else is in the file:
 - **Colour schemes** are files: the built-in ones are in [`themes/`](themes),
   your own go in `~/.config/duopane/themes/` (one `.json` file each, with the
   same colour keys; what's left out comes from Duopane Dark or Light). "Save as a
-  scheme" in Appearance (F12) turns the colours on screen into one.
+  scheme" in Settings (F12) turns the colours on screen into one.
 - `"wheel_rows": 3` is how many rows a notch of the mouse wheel scrolls.
 - `"check_for_updates": false` stops the daily check for a new release on GitHub.
   Nothing is downloaded automatically.

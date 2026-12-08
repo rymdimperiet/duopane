@@ -75,7 +75,7 @@ fn run(text: &str, password: Option<String>) -> Result<Done, MountError> {
 }
 
 /// Whether KDE's kio-fuse can be started (it starts when first asked).
-fn kio_fuse() -> bool {
+pub(crate) fn kio_fuse() -> bool {
     Command::new("busctl")
         .args(["--user", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ListActivatableNames"])
         .output()

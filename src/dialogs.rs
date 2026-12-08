@@ -714,6 +714,7 @@ impl App {
                         });
                         ui.add_space(10.0);
                         changed |= file_colors(ui, &mut self.settings);
+                        extras_ui(ui);
                     });
                     ui.add_space(6.0);
                     if ui.add(dialog_button(ui, tr!("close"))).clicked() {
@@ -1366,11 +1367,11 @@ fn hex_of(c: Color32) -> String {
     format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
 }
 
-/// The kinds of file as named in Appearance, in `Category::ALL` order.
-/// A made-up file of each kind, for the colour list in Appearance.
+/// The kinds of file as named in Settings, in `Category::ALL` order.
+/// A made-up file of each kind, for the colour list in Settings.
 const KIND_SAMPLES: [&str; 8] = ["photo.jpg", "Boat trip.mp4", "Night Train.flac", "report.pdf", "backup.zip", "main.rs", "Duopane.AppImage", "notes.txt~"];
 
-/// The colour list in Appearance: made-up files in their colours, each with a
+/// The colour list in Settings: made-up files in their colours, each with a
 /// colour button, then the user's own file types. Returns true when something changed.
 fn file_colors(ui: &mut egui::Ui, s: &mut crate::settings::Settings) -> bool {
     use crate::filetypes::Category;
@@ -1475,6 +1476,30 @@ const FILE_KIND_NAMES: [&str; 8] = ["kind-pictures", "kind-video", "kind-music",
 /// Where the source lives (shown as a link in the About box).
 const REPOSITORY: &str = "https://github.com/rymdimperiet/duopane";
 
+/// What Duopane can use when it's installed, and whether it is.
+fn extras_ui(ui: &mut egui::Ui) {
+    let th = theme::c();
+    ui.add_space(14.0);
+    ui.label(egui::RichText::new(tr("extras-heading")).strong().color(th.text));
+    ui.label(egui::RichText::new(tr("extras-intro")).color(th.dim));
+    ui.add_space(4.0);
+    let found = crate::extras::found();
+    egui::Grid::new("extras").num_columns(3).spacing([16.0, 6.0]).show(ui, |ui| {
+        for (i, e) in crate::extras::list().iter().enumerate() {
+            ui.label(egui::RichText::new(e.name).color(th.text));
+            match found.as_ref().map(|f| f[i]) {
+                Some(true) => ui.label(egui::RichText::new(tr("extras-installed")).color(th.ok)),
+                Some(false) => ui.label(egui::RichText::new(tr("extras-missing")).color(th.error)),
+                None => ui.label(egui::RichText::new(tr("extras-checking")).color(th.dim)),
+            };
+            ui.label(egui::RichText::new(&e.what).color(th.dim));
+            ui.end_row();
+        }
+    });
+    ui.add_space(4.0);
+    ui.hyperlink_to(tr("extras-packages"), format!("{REPOSITORY}#extras"));
+}
+
 /// The About box: icon, version, build details, credits. Returns true when closed.
 /// The keys worth knowing first, and what they do.
 const WELCOME_KEYS: [(&str, &str); 9] = [
@@ -1489,7 +1514,7 @@ const WELCOME_KEYS: [(&str, &str); 9] = [
     ("F1", "welcome-help"),
 ];
 
-/// The first start. Returns Some once a button is pressed: true for Appearance.
+/// The first start. Returns Some once a button is pressed: true for Settings.
 fn welcome_ui(ctx: &egui::Context) -> Option<bool> {
     let th = theme::c();
     let mut pressed = None;

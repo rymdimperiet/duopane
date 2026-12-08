@@ -751,7 +751,7 @@ impl App {
         }
     }
 
-    /// "Save as a scheme" in Appearance: what's on screen (the scheme and your
+    /// "Save as a scheme" in Settings: what's on screen (the scheme and your
     /// own colours over it) becomes a scheme file of its own, which is then
     /// picked, and your own colours (now in it) are cleared. Returns whether the
     /// settings changed.
@@ -783,9 +783,10 @@ impl App {
     }
 
     /// F12: colour scheme and fonts.
-    pub fn open_appearance(&mut self) {
-        // Scheme files may have been added or changed since.
+    pub fn open_appearance(&mut self, ctx: &egui::Context) {
+        // Scheme files, and the extras, may have been added or changed since.
         crate::schemes::reload();
+        crate::extras::check(ctx);
         self.modal = Some(Modal::Appearance { ui_filter: String::new(), mono_filter: String::new() });
     }
 

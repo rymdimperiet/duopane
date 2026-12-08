@@ -251,7 +251,7 @@ pub fn all() -> Rc<Vec<Scheme>> {
     loaded().0
 }
 
-/// Scheme files of yours that couldn't be read, as messages for Appearance.
+/// Scheme files of yours that couldn't be read, as messages for Settings.
 pub fn problems() -> Rc<Vec<String>> {
     loaded().1
 }
@@ -267,7 +267,7 @@ fn loaded() -> Loaded {
     })
 }
 
-/// Reads the scheme files again (Appearance opening, settings reloaded).
+/// Reads the scheme files again (Settings opening, settings reloaded).
 pub fn reload() {
     LOADED.with(|l| *l.borrow_mut() = None);
 }
