@@ -1446,12 +1446,36 @@ pub(crate) fn drag_out(ui: &egui::Ui, r: &egui::Response, path: &Path) {
 /// bars can take some room), shows the spot that was at `at0` at `at1`.
 /// A picture smaller than the view sits in its middle.
 fn zoom_offset(img: Vec2, (view0, at0): (Vec2, Vec2), (view1, at1): (Vec2, Vec2), offset: Vec2, s0: f32, s1: f32) -> Vec2 {
-    let margin = |s: f32, view: Vec2| ((img * s).max(view) - img * s) / 2.0;
-    // The spot in the picture's own pixels, then where it lands at the new scale.
-    let spot = (offset + at0 - margin(s0, view0)) / s0;
-    let to = margin(s1, view1) + spot * s1 - at1;
-    to.clamp(Vec2::ZERO, ((img * s1).max(view1) - view1).max(Vec2::ZERO))
+    let layout = |s: f32, view: Vec2| {
+        let content = (img * s).max(view);
+        ((content - img * s) / 2.0, content)
+    };
+    zoom_offset_in(layout, (view0, at0), (view1, at1), offset, s0, s1)
 }
+
+/// The same for a PDF page: centred across, and from `PDF_PAD` below the top
+/// with as much under it, however short it is.
+fn pdf_zoom_offset(img: Vec2, (view0, at0): (Vec2, Vec2), (view1, at1): (Vec2, Vec2), offset: Vec2, s0: f32, s1: f32) -> Vec2 {
+    let layout = |s: f32, view: Vec2| {
+        let content = vec2((img.x * s).max(view.x), img.y * s + 2.0 * PDF_PAD);
+        (vec2((content.x - img.x * s) / 2.0, PDF_PAD), content)
+    };
+    zoom_offset_in(layout, (view0, at0), (view1, at1), offset, s0, s1)
+}
+
+/// `layout(scale, view)` is where the page's corner sits in the scrolled
+/// content, and the content's size.
+fn zoom_offset_in(layout: impl Fn(f32, Vec2) -> (Vec2, Vec2), (view0, at0): (Vec2, Vec2), (view1, at1): (Vec2, Vec2), offset: Vec2, s0: f32, s1: f32) -> Vec2 {
+    let (corner0, _) = layout(s0, view0);
+    let (corner1, content1) = layout(s1, view1);
+    // The spot in the page's own pixels, then where it lands at the new scale.
+    let spot = (offset + at0 - corner0) / s0;
+    let to = corner1 + spot * s1 - at1;
+    to.clamp(Vec2::ZERO, (content1 - view1).max(Vec2::ZERO))
+}
+
+/// Room above and below a PDF page.
+const PDF_PAD: f32 = 12.0;
 
 fn image_ui(ui: &mut egui::Ui, tex: &TextureHandle, zoom: &mut Option<f32>, fit: &mut f32, scroll: &mut Scroll, path: &Path) {
     let size = tex.size_vec2();
@@ -1536,9 +1560,25 @@ fn pdf_ui(ui: &mut egui::Ui, ctx: &egui::Context, pdf: &mut PdfView, path: &Path
         return;
     };
     let size = tex.size_vec2();
-    let avail = ui.available_width() - 24.0;
-    *fit = avail / size.x;
+    let area = ui.available_rect_before_wrap();
+    *fit = (area.width() - 2.0 * PDF_PAD) / size.x;
+    // As for pictures: Ctrl + mouse wheel zooms in on the spot under the
+    // pointer, the keys on the middle of the view.
+    let zd = ui.input(|i| i.zoom_delta());
+    let mut pointer = None;
+    if zd != 1.0 && ui.rect_contains_pointer(area) {
+        *zoom = Some((zoom.unwrap_or(*fit) * zd).clamp(0.05, 16.0));
+        pointer = ui.input(|i| i.pointer.hover_pos()).map(|p| p - area.min);
+    }
     let scale = zoom.unwrap_or(*fit);
+    if have_page && zoom.is_some() && scroll.scale > 0.0 && scale != scroll.scale && scroll.view.x > 0.0 {
+        let view = scroll.view;
+        let (at0, at1) = pointer.map_or((view / 2.0, view / 2.0), |p| (p, p));
+        scroll.want = Some(pdf_zoom_offset(size, (view, at0), (view, at1), scroll.offset, scroll.scale, scale));
+    }
+    if have_page {
+        scroll.scale = scale;
+    }
     // A move asked for while the next page is still rendering waits for that page.
     // The words found on this page, in page points.
     let page_size = match &pdf.words {
@@ -1564,8 +1604,8 @@ fn pdf_ui(ui: &mut egui::Ui, ctx: &egui::Context, pdf: &mut PdfView, path: &Path
     }
     scroll.show(egui::ScrollArea::both().auto_shrink([false, false]), ui, have_page, |ui| {
         let want = size * scale;
-        let (outer, _) = ui.allocate_exact_size(vec2(want.x.max(ui.available_width()), want.y + 24.0), Sense::hover());
-        let rect = Rect::from_min_size(pos2(outer.center().x - want.x / 2.0, outer.top() + 12.0), want);
+        let (outer, _) = ui.allocate_exact_size(vec2(want.x.max(ui.available_width()), want.y + 2.0 * PDF_PAD), Sense::hover());
+        let rect = Rect::from_min_size(pos2(outer.center().x - want.x / 2.0, outer.top() + PDF_PAD), want);
         ui.painter().image(tex.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         if let (Some(ps), true) = (page_size, have_page) {
             let to_screen = |r: &Rect| {
@@ -1861,6 +1901,83 @@ mod scroll_tests {
         l.find.as_mut().unwrap().query = "nothing like it".into();
         l.find_next();
         assert_eq!(l.find.as_ref().unwrap().message, tr!("lister-not-found"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Ctrl + mouse wheel zooms a PDF in on the spot under the pointer, and
+    /// the + key on the middle of the view, as with pictures.
+    #[test]
+    fn pdf_zoom_keeps_the_spot_in_place() {
+        if !lister_load::have("pdftoppm") || !lister_load::have("pdfinfo") {
+            return eprintln!("skipped: needs poppler");
+        }
+        let dir = std::env::temp_dir().join(format!("duopane-pdfzoom-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("page.pdf");
+        std::fs::write(&path, crate::pdf_find::tests::test_pdf(&["Zoom in here"])).unwrap();
+        let ctx = egui::Context::default();
+        crate::theme::no_rubber_band(&ctx);
+        let mut l = Lister::open(&path, Mode::Auto, false, Vec::new());
+        let mut vol = 1.0;
+        // Runs a frame; returns where the page was drawn, and the view it's seen through.
+        let mut frame = |l: &mut Lister, events: Vec<egui::Event>| -> Option<(Rect, Rect)> {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 700.0))), events, ..Default::default() };
+            let out = ctx.run_ui(input, |root| {
+                l.ui(root, &mut vol);
+            });
+            let tex = match &l.content {
+                Content::Pdf(p) => p.tex.as_ref().map(|t| t.1.id()),
+                _ => None,
+            };
+            let found = out.shapes.iter().find_map(|c| match &c.shape {
+                egui::Shape::Mesh(m) if Some(m.texture_id) == tex => Some((m.calc_bounds(), c.clip_rect)),
+                _ => None,
+            });
+            out.drop_without_applying_deltas();
+            found
+        };
+        let t = std::time::Instant::now();
+        while frame(&mut l, vec![]).is_none() {
+            assert!(t.elapsed() < Duration::from_secs(20), "the page never showed");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (r0, _) = frame(&mut l, vec![]).unwrap();
+        // Where on the page (0–1 across and down) a point on screen is.
+        let on_page = |r: Rect, p: egui::Pos2| vec2((p.x - r.left()) / r.width(), (p.y - r.top()) / r.height());
+
+        let p = pos2(620.0, 420.0);
+        let before = on_page(r0, p);
+        frame(&mut l, vec![egui::Event::PointerMoved(p)]);
+        let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: vec2(0.0, 3.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::CTRL };
+        frame(&mut l, vec![egui::Event::ModifiersChanged(Modifiers::CTRL), wheel]);
+        frame(&mut l, vec![egui::Event::ModifiersChanged(Modifiers::NONE)]);
+        // egui spreads a wheel zoom over a few frames; each keeps the spot.
+        let mut last = frame(&mut l, vec![]);
+        for _ in 0..100 {
+            let scale = l.scroll.scale;
+            last = frame(&mut l, vec![]);
+            if l.scroll.scale == scale && l.scroll.want.is_none() {
+                break;
+            }
+        }
+        let (r1, view) = last.unwrap();
+        assert!(r1.width() > r0.width() * 1.05, "Ctrl+wheel zooms in: {r0:?} then {r1:?}");
+        let after = on_page(r1, p);
+        assert!((after - before).length() < 0.005, "the spot under the pointer stays: {before:?} then {after:?}");
+
+        // + zooms on the middle of the view.
+        let mid = view.center();
+        let before = on_page(r1, mid);
+        frame(&mut l, vec![egui::Event::Key { key: Key::Plus, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);
+        let mut last = None;
+        for _ in 0..4 {
+            last = frame(&mut l, vec![]);
+        }
+        let (r2, _) = last.unwrap();
+        assert!(r2.width() > r1.width() * 1.2, "+ zooms in");
+        let after = on_page(r2, mid);
+        assert!((after - before).length() < 0.005, "the middle stays: {before:?} then {after:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
