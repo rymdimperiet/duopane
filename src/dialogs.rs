@@ -162,15 +162,21 @@ fn keep_focus_in(ctx: &egui::Context, id: egui::Id) {
     ctx.memory_mut(|m| m.set_modal_layer(egui::LayerId::new(egui::Order::Foreground, id)));
 }
 
-/// A number to drag or type. Focused (Tab), egui turns it into a text box,
-/// whose height is the font's line plus a margin, a fraction of a pixel more
-/// than the usual widget height; that made the row, and so the whole dialog,
-/// grow a little as Tab went past. Both are the text box's height here.
+/// A number to drag or type, looking like the text boxes beside it. Focused
+/// (Tab), egui turns it into a text box, whose height is the font's line plus
+/// a margin, a fraction of a pixel more than the usual widget height; that
+/// made the row, and so the whole dialog, grow a little as Tab went past. Both
+/// are the text box's height here. Unfocused it's drawn like a button, so it
+/// gets the text boxes' background too.
 pub(crate) fn number_field(ui: &mut egui::Ui, value: egui::DragValue) -> egui::Response {
     ui.scope(|ui| {
         let h = ui.text_style_height(&egui::TextStyle::Body) + 4.0; // 2 above, 2 below
         let s = ui.spacing_mut();
         s.interact_size.y = s.interact_size.y.max(h.ceil());
+        let v = ui.visuals_mut();
+        let field = v.text_edit_bg_color();
+        v.widgets.inactive.weak_bg_fill = field;
+        v.widgets.inactive.bg_fill = field;
         ui.add(value)
     })
     .inner
@@ -1855,6 +1861,31 @@ mod tests {
         let (focused, has) = frame(vec![]);
         assert!(has, "Tab put the focus on it");
         assert_eq!(idle.size(), focused.size());
+    }
+
+    /// A number field has the same background as the text boxes beside it.
+    #[test]
+    fn number_fields_look_like_text_boxes() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, &crate::settings::Settings::default());
+        let (mut text, mut v) = (String::from("a"), 1i64);
+        let (mut t_rect, mut n_rect) = (egui::Rect::NOTHING, egui::Rect::NOTHING);
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 400.0))), ..Default::default() };
+        let out = ctx.run_ui(input, |ui| {
+            t_rect = ui.text_edit_singleline(&mut text).rect;
+            n_rect = number_field(ui, egui::DragValue::new(&mut v)).rect;
+        });
+        // The fill of the box drawn where each one is.
+        let fill = |r: egui::Rect| {
+            out.shapes.iter().find_map(|c| match &c.shape {
+                egui::Shape::Rect(s) if s.rect.intersects(r) && s.rect.area() >= r.area() * 0.5 && s.fill != egui::Color32::TRANSPARENT => Some(s.fill),
+                _ => None,
+            })
+        };
+        let (t, n) = (fill(t_rect), fill(n_rect));
+        out.drop_without_applying_deltas();
+        assert!(t.is_some(), "the text box has a background");
+        assert_eq!(n, t);
     }
 
     /// Opens the conflict dialog, presses `keys` one frame each, and returns the
