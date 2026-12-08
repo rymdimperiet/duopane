@@ -145,6 +145,7 @@ pub(crate) fn dialog_top(ctx: &egui::Context) -> f32 {
 }
 
 pub(crate) fn dialog<'a>(ctx: &egui::Context, title: &str) -> egui::Window<'a> {
+    keep_focus_in(ctx, egui::Id::unique("modal_dialog"));
     egui::Window::new(title.to_string())
         .id(egui::Id::unique("modal_dialog"))
         .collapsible(false)
@@ -152,6 +153,13 @@ pub(crate) fn dialog<'a>(ctx: &egui::Context, title: &str) -> egui::Window<'a> {
         .order(egui::Order::Foreground)
         .fade_in(false)
         .anchor(Align2::CENTER_TOP, vec2(0.0, dialog_top(ctx)))
+}
+
+/// Tab moves focus only among the widgets of the window with this id (and
+/// what opens over it, like a drop-down list), never out to the panes or the
+/// key bar behind it; clicks behind it don't reach them either.
+fn keep_focus_in(ctx: &egui::Context, id: egui::Id) {
+    ctx.memory_mut(|m| m.set_modal_layer(egui::LayerId::new(egui::Order::Foreground, id)));
 }
 
 /// A button for a dialog's row of answers. They share a minimum width, so a
@@ -334,9 +342,16 @@ impl App {
                     }
                 });
             }
-            Modal::BatchRename { items, others, rules, first, .. } => {
+            Modal::BatchRename { items, others, rules, editor, first, .. } => {
                 let (enter, esc) = enter_esc(ctx);
                 close = esc;
+                let mut to_editor = ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::E));
+                let mut back_to_rules = false;
+                // Each save in the editor shows here.
+                if let Some(e) = editor.as_mut() {
+                    e.poll(items.len());
+                    ctx.request_repaint_after(std::time::Duration::from_millis(300));
+                }
                 let name_id = egui::Id::unique("batch_name");
                 if std::mem::take(first) || ctx.memory(|m| m.focused().is_none()) {
                     // Windows spend their first frame measuring themselves; keep asking.
@@ -346,7 +361,8 @@ impl App {
                 let title = tr!("batch-title", count = items.len());
                 dialog(ctx, &title).show(ctx, |ui| {
                     ui.set_width((ctx.content_rect().width() - 60.0).clamp(400.0, 900.0));
-                    egui::Grid::new("batch").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+                    // The rules don't apply while the names come from the editor.
+                    ui.add_enabled_ui(editor.is_none(), |ui| egui::Grid::new("batch").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
                         ui.label(tr!("batch-name"));
                         ui.add(egui::TextEdit::singleline(&mut rules.name_mask).id(name_id).desired_width(300.0));
                         ui.end_row();
@@ -378,15 +394,25 @@ impl App {
                             ui.add(egui::DragValue::new(&mut rules.counter_width).range(1..=12));
                         });
                         ui.end_row();
-                    });
+                    }));
                     ui.label(
                         egui::RichText::new(tr!("batch-patterns"))
                             .color(th.dim)
                             .small(),
                     );
+                    ui.horizontal(|ui| match editor.as_ref() {
+                        None => to_editor |= ui.small_button(tr!("batch-to-editor")).on_hover_text(tr!("batch-to-editor-tip")).clicked(),
+                        Some(e) => {
+                            back_to_rules = ui.small_button(tr!("batch-back-to-rules")).clicked();
+                            ui.label(egui::RichText::new(tr!("batch-from-editor", file = tilde(&e.file))).color(th.dim).small());
+                        }
+                    });
                     ui.separator();
                     let olds: Vec<String> = items.iter().map(|i| i.name.clone()).collect();
-                    let preview = crate::rename::new_names(items, rules);
+                    let preview = match editor.as_ref() {
+                        Some(e) => e.names.clone(),
+                        None => crate::rename::new_names(items, rules),
+                    };
                     let probs = match &preview {
                         Ok(n) => crate::rename::problems(&olds, n, others),
                         Err(_) => vec![Some("batch-error"); olds.len()],
@@ -438,6 +464,19 @@ impl App {
                         batch_ok = true;
                     }
                 });
+                if back_to_rules {
+                    *editor = None;
+                } else if to_editor && editor.is_none() {
+                    // What the rules make now (or the names as they are) is where the editing starts.
+                    let names = crate::rename::new_names(items, rules).unwrap_or_else(|_| items.iter().map(|i| i.name.clone()).collect());
+                    match crate::actions::temp_area().and_then(|dir| crate::rename::EditorList::start(&dir, &names)) {
+                        Ok(e) => {
+                            self.edit_in_editor(&e.file);
+                            *editor = Some(e);
+                        }
+                        Err(e) => self.set_status(tr!("batch-editor-failed", error = e), true),
+                    }
+                }
             }
             Modal::Pack { path, format, level, separate, delete_after, sources, first } => {
                 let (enter, esc) = enter_esc(ctx);
@@ -786,8 +825,12 @@ impl App {
         }
 
         if batch_ok && !close {
-            if let Modal::BatchRename { dir, items, rules, .. } = modal {
-                if let Ok(news) = crate::rename::new_names(&items, &rules) {
+            if let Modal::BatchRename { dir, items, rules, editor, .. } = modal {
+                let news = match &editor {
+                    Some(e) => e.names.clone(),
+                    None => crate::rename::new_names(&items, &rules),
+                };
+                if let Ok(news) = news {
                     let olds = items.into_iter().map(|i| i.name).collect();
                     self.apply_batch_rename(dir, olds, news);
                 }
@@ -1166,7 +1209,9 @@ fn palette_ui(ctx: &egui::Context, st: &mut PaletteState) -> (bool, Option<Palet
         (None, PaletteKind::Commands) => &tr!("palette-commands"),
         (None, PaletteKind::GoTo) => &tr!("palette-go-to"),
     };
+    keep_focus_in(ctx, egui::Id::unique("palette"));
     let resp = egui::Window::new("palette")
+        .id(egui::Id::unique("palette"))
         .title_bar(false)
         .collapsible(false)
         .resizable(false)
@@ -1549,6 +1594,7 @@ fn welcome_ui(ctx: &egui::Context) -> Option<bool> {
 fn about_ui(ctx: &egui::Context, update: Option<&crate::update::Release>) -> bool {
     let th = theme::c();
     let mut close = false;
+    keep_focus_in(ctx, egui::Id::unique("modal_dialog"));
     egui::Window::new(tr!("about-title"))
         .id(egui::Id::unique("modal_dialog"))
         .collapsible(false)
@@ -1713,6 +1759,61 @@ mod tests {
         frame(vec![egui::Event::PointerMoved(idle.center())]);
         let hovered = frame(vec![egui::Event::PointerMoved(idle.center())]);
         assert_eq!(idle.size(), hovered.size());
+    }
+
+    /// Tab goes round the dialog's own fields and buttons, never out to the
+    /// key bar (or anything else) behind it; a drop-down in the dialog still works.
+    #[test]
+    fn tab_stays_in_the_dialog() {
+        struct Drawn {
+            behind: Vec<egui::Id>,
+            inside: Vec<egui::Id>,
+            combo: egui::Rect,
+            second: egui::Rect,
+        }
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, &crate::settings::Settings::default());
+        let (mut a, mut b, mut pick) = (String::new(), String::new(), 0);
+        let mut frame = |events: Vec<egui::Event>| -> Drawn {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 700.0))), events, ..Default::default() };
+            let mut d = Drawn { behind: vec![], inside: vec![], combo: egui::Rect::NOTHING, second: egui::Rect::NOTHING };
+            ctx.run_ui(input, |root| {
+                // The key bar, under the dialog.
+                d.behind = (0..3).map(|i| root.button(format!("F{i}")).id).collect();
+                dialog(root.ctx(), "Test").show(root.ctx(), |ui| {
+                    d.inside = vec![ui.text_edit_singleline(&mut a).id, ui.text_edit_singleline(&mut b).id];
+                    d.combo = egui::ComboBox::from_id_salt("pick").selected_text(format!("{pick}")).show_ui(ui, |ui| {
+                        d.second = ui.selectable_value(&mut pick, 2, "2").rect;
+                    }).response.rect;
+                    d.inside.push(ui.button("OK").id);
+                });
+            }).drop_without_applying_deltas();
+            d
+        };
+        frame(vec![]);
+        let d = frame(vec![]);
+        let tab = egui::Event::Key { key: Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..12 {
+            frame(vec![tab.clone()]);
+            let f = ctx.memory(|m| m.focused());
+            assert!(f.is_none_or(|f| !d.behind.contains(&f)), "Tab went out of the dialog");
+            seen.extend(f);
+        }
+        assert!(d.inside.iter().any(|i| seen.contains(i)), "Tab went round the dialog's own fields");
+        // The drop-down opens over the dialog, and its choices can be clicked.
+        let click = |p: egui::Pos2| vec![
+            egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE },
+            egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE },
+        ];
+        frame(vec![egui::Event::PointerMoved(d.combo.center())]);
+        frame(click(d.combo.center()));
+        let open = frame(vec![]);
+        frame(vec![egui::Event::PointerMoved(open.second.center())]);
+        drop(frame(click(open.second.center())));
+        frame(vec![]);
+        drop(frame);
+        assert_eq!(pick, 2, "a choice in the drop-down was picked");
     }
 
     /// Opens the conflict dialog, presses `keys` one frame each, and returns the

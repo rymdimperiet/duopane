@@ -121,7 +121,8 @@ totals.
 
 **Batch rename** (Ctrl+M) supports `[N]`, `[N2-5]`, `[E]`, `[C]`, `[P]`, date
 patterns, find and replace with regex, and case changes. It shows a live preview
-and can be undone.
+and can be undone. Or press Ctrl+E there to edit the names in your own editor,
+one a line: each save updates the preview, and Rename does the rest.
 
 **Default file manager.** "Use Duopane as the default file manager" in the
 command palette makes folders opened from other apps, and their "Show in folder"

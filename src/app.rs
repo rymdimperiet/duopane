@@ -78,6 +78,8 @@ pub enum Modal {
         items: Vec<crate::rename::Item>,
         others: std::collections::HashSet<String>,
         rules: crate::rename::Rules,
+        /// The names out in a file for your editor (Ctrl+E), once they are.
+        editor: Option<crate::rename::EditorList>,
         first: bool,
     },
     /// Unpack archives (Alt+F9).

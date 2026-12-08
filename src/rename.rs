@@ -5,9 +5,15 @@
 //! `[N3]` character 3, `[E]` the old extension, `[C]` a counter,
 //! `[P]` the parent folder's name, `[Y] [M] [D] [h] [m] [s]` the file's
 //! modification date and time. Then find & replace and a case change are applied.
+//!
+//! Or the names go to a text file, one a line, for your own editor (Ctrl+E in
+//! the dialog): each save there updates the dialog's list, which then renames
+//! as usual (same checks, Ctrl+Z undoes it).
 
 use chrono::{Datelike, Timelike};
 use std::collections::{HashMap, HashSet};
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -215,6 +221,73 @@ pub fn problems(old: &[String], new: &[String], others: &HashSet<String>) -> Vec
         .collect()
 }
 
+/// The names, out in a text file for an editor.
+pub struct EditorList {
+    pub file: PathBuf,
+    /// The file's date and size, as last seen (both, as two quick saves can
+    /// share a date on some file systems).
+    seen: Option<(SystemTime, u64)>,
+    /// What's in the file now: a name for each file, or why not.
+    pub names: Result<Vec<String>, String>,
+}
+
+impl EditorList {
+    /// Writes `names` to a new file in `dir`. A name with a line break in it
+    /// can't go on a line of its own, so that's refused.
+    pub fn start(dir: &Path, names: &[String]) -> Result<EditorList, String> {
+        if names.iter().any(|n| n.contains(['\n', '\r'])) {
+            return Err(tr!("batch-editor-line-break"));
+        }
+        static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let file = dir.join(format!("rename-{n}.txt"));
+        let mut text = names.join("\n");
+        text.push('\n');
+        let write = || -> std::io::Result<()> {
+            let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&file)?;
+            f.write_all(text.as_bytes())
+        };
+        write().map_err(|e| e.to_string())?;
+        let seen = stamp(&file);
+        Ok(EditorList { file, seen, names: Ok(names.to_vec()) })
+    }
+
+    /// Reads the file again if it changed since last time (cheap: one look at
+    /// its date). Returns whether it did.
+    pub fn poll(&mut self, count: usize) -> bool {
+        let now = stamp(&self.file);
+        if now == self.seen || now.is_none() {
+            return false;
+        }
+        self.seen = now;
+        self.names = match std::fs::read_to_string(&self.file) {
+            Ok(text) => read_names(&text, count),
+            Err(e) => Err(e.to_string()),
+        };
+        true
+    }
+}
+
+fn stamp(file: &Path) -> Option<(SystemTime, u64)> {
+    std::fs::metadata(file).ok().and_then(|m| Some((m.modified().ok()?, m.len())))
+}
+
+impl Drop for EditorList {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.file);
+    }
+}
+
+/// A name a line, as many as there are files; an empty line at the end (or a
+/// Windows line ending) doesn't count.
+pub fn read_names(text: &str, count: usize) -> Result<Vec<String>, String> {
+    let names: Vec<String> = text.lines().map(str::to_string).collect();
+    if names.len() != count {
+        return Err(tr!("batch-editor-lines", lines = names.len(), files = count));
+    }
+    Ok(names)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,6 +315,65 @@ mod tests {
         assert_eq!(new_names(&items(&["IMG42.JPG"]), &r).unwrap(), vec!["img#42.jpg"]);
         let r = Rules { find: "(".into(), regex: true, ..Default::default() };
         assert!(new_names(&items(&["a"]), &r).is_err());
+    }
+
+    #[test]
+    fn reading_names_back() {
+        assert_eq!(read_names("a\nb\n", 2).unwrap(), vec!["a", "b"]);
+        assert_eq!(read_names("a\r\nb", 2).unwrap(), vec!["a", "b"], "Windows line endings, no last line break");
+        assert!(read_names("a\n", 2).is_err(), "a line short");
+        assert!(read_names("a\nb\nc\n", 2).is_err(), "a line too many");
+        assert!(read_names("a\n\nb\n", 2).is_err(), "an empty line in the middle is a line");
+    }
+
+    /// The names go out to a file; what an editor saves there comes back, goes
+    /// through the same checks as the rules' names, and renames without
+    /// writing over anything.
+    #[test]
+    fn renaming_in_an_editor() {
+        let base = std::env::temp_dir().join(format!("duopane-rename-editor-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (dir, temp) = (base.join("files"), base.join("temp"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&temp).unwrap();
+        for (n, text) in [("a.txt", "A"), ("b.txt", "B"), ("keep.txt", "KEEP")] {
+            std::fs::write(dir.join(n), text).unwrap();
+        }
+        let olds = vec!["a.txt".to_string(), "b.txt".to_string()];
+        let others: HashSet<String> = ["keep.txt".to_string()].into();
+
+        assert!(EditorList::start(&temp, &["two\nlines".to_string()]).is_err(), "a name with a line break can't go on one line");
+        let mut list = EditorList::start(&temp, &olds).unwrap();
+        assert_eq!(std::fs::read_to_string(&list.file).unwrap(), "a.txt\nb.txt\n");
+        assert!(!list.poll(2), "nothing saved yet");
+
+        // Saved with one name taken by a file that stays: the check catches it.
+        std::fs::write(&list.file, "keep.txt\nB.md\n").unwrap();
+        assert!(list.poll(2));
+        let news = list.names.clone().unwrap();
+        assert_eq!(problems(&olds, &news, &others)[0], Some("batch-exists"));
+        // A line lost: no names at all, so nothing can be renamed.
+        std::fs::write(&list.file, "b.txt\n").unwrap();
+        assert!(list.poll(2));
+        assert!(list.names.is_err());
+        // Swapped: fine, and done in two steps so neither is lost.
+        std::fs::write(&list.file, "b.txt\na.txt\n").unwrap();
+        assert!(list.poll(2));
+        let news = list.names.clone().unwrap();
+        assert!(problems(&olds, &news, &others).iter().all(Option::is_none));
+        let pairs: Vec<(String, String)> = olds.iter().cloned().zip(news).collect();
+        let (done, errors) = crate::app::App::rename_pairs(&dir, &pairs);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(done.len(), 2);
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "B");
+        assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "A");
+        assert_eq!(std::fs::read_to_string(dir.join("keep.txt")).unwrap(), "KEEP");
+
+        // Closing the dialog removes the file.
+        let file = list.file.clone();
+        drop(list);
+        assert!(!file.exists());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

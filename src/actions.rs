@@ -697,7 +697,7 @@ impl App {
             .unwrap_or_default();
         let parent = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let rules = crate::rename::Rules { parent, ..Default::default() };
-        self.modal = Some(Modal::BatchRename { dir, items, others, rules, first: true });
+        self.modal = Some(Modal::BatchRename { dir, items, others, rules, editor: None, first: true });
     }
 
     /// Renames in two steps (to temporary names, then to the new ones) so names can be swapped.
