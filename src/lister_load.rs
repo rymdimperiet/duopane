@@ -108,9 +108,12 @@ pub fn ext(path: &Path) -> String {
     path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
 }
 
+/// Whether a program is on PATH. On Windows `ffmpeg` also finds `ffmpeg.exe`
+/// (EXE_SUFFIX is empty elsewhere).
 pub fn have(tool: &str) -> bool {
+    let exe = format!("{tool}{}", std::env::consts::EXE_SUFFIX);
     std::env::var_os("PATH")
-        .map(|paths| std::env::split_paths(&paths).any(|d| d.join(tool).is_file()))
+        .map(|paths| std::env::split_paths(&paths).any(|d| d.join(tool).is_file() || d.join(&exe).is_file()))
         .unwrap_or(false)
 }
 

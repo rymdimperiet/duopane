@@ -202,7 +202,12 @@ pub fn apply(ctx: &egui::Context, s: &Settings) {
     for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
         w.corner_radius = egui::CornerRadius::ZERO;
     }
-    ctx.set_visuals(v);
+    // The scheme decides light or dark, not the system: otherwise a light
+    // desktop gets light dialogs over dark panes (egui keeps a style for each
+    // and picks one by the system's setting).
+    let mode = if th.light { egui::Theme::Light } else { egui::Theme::Dark };
+    ctx.set_theme(mode);
+    ctx.set_visuals_of(mode, v);
 
     apply_fonts(ctx, (&s.ui_font, s.ui_font_weight), (&s.mono_font, s.mono_font_weight));
 
@@ -612,6 +617,26 @@ mod tests {
             ctx.fonts_mut(|f| f.layout_no_wrap("Wide and heavy".into(), FontId::proportional(20.0), Color32::WHITE).size().x)
         };
         assert_ne!(width(400), width(700), "{name}: bold should be drawn differently");
+    }
+
+    #[test]
+    fn dialogs_follow_the_scheme_not_the_desktop() {
+        use crate::settings::Settings;
+        for (desktop, scheme, dark) in [(egui::Theme::Light, "Duopane Dark", true), (egui::Theme::Dark, "Duopane Light", false)] {
+            let ctx = egui::Context::default();
+            // Not known yet when the colours are set up (so egui guesses the
+            // other one); the first frame brings the desktop's own setting.
+            let guess = if desktop == egui::Theme::Light { egui::Theme::Dark } else { egui::Theme::Light };
+            ctx.options_mut(|o| o.fallback_theme = guess);
+            let s = Settings { color_scheme: scheme.into(), ..Settings::default() };
+            apply(&ctx, &s);
+            // What a frame draws with, after the desktop has said what it likes.
+            let mut input = egui::RawInput { system_theme: Some(desktop), ..Default::default() };
+            input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
+            let mut seen = None;
+            ctx.run_ui(input, |ui| seen = Some(ui.visuals().dark_mode)).drop_without_applying_deltas();
+            assert_eq!(seen, Some(dark), "{scheme} on a {desktop:?} desktop");
+        }
     }
 
     #[test]

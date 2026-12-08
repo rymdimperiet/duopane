@@ -281,7 +281,7 @@ fn program_exists(p: &str) -> bool {
     if p.contains('/') {
         return Path::new(p).is_file();
     }
-    std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|d| d.join(p).is_file()))
+    crate::lister_load::have(p)
 }
 
 /// shared-mime-info: file name patterns, aliases and parent types.

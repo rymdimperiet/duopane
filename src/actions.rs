@@ -234,7 +234,7 @@ impl App {
             ("xterm", &["-e"][..]),
         ]
         .into_iter()
-        .find(|(t, _)| find_in_path(t))?;
+        .find(|(t, _)| crate::lister_load::have(t))?;
         Some(std::iter::once(term).chain(flag.iter().copied()).map(String::from).chain(argv).collect())
     }
 
@@ -1124,7 +1124,7 @@ impl App {
             return self.set_status(tr!("nothing-to-drag"), true);
         }
         // Not plain "dragon": on KDE that's the Dragon Player video player.
-        let Some(helper) = ["ripdrag", "dragon-drop", "xdragon"].into_iter().find(|c| find_in_path(c)) else {
+        let Some(helper) = ["ripdrag", "dragon-drop", "xdragon"].into_iter().find(|c| crate::lister_load::have(c)) else {
             return self.set_status(tr!("drag-needs-helper"), true);
         };
         let mut paths = Vec::new();
@@ -1253,7 +1253,7 @@ impl App {
                     "x-terminal-emulator", "kgx", "gnome-terminal", "konsole", "xfce4-terminal", "kitty",
                     "alacritty", "foot", "wezterm", "tilix", "xterm",
                 ];
-                match candidates.iter().find(|c| find_in_path(c)) {
+                match candidates.iter().find(|c| crate::lister_load::have(c)) {
                     Some(t) => Process::new(t).current_dir(&dir).spawn_reaped(),
                     None => return self.set_status(tr!("no-terminal"), true),
                 }
@@ -1672,11 +1672,6 @@ fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
-fn find_in_path(name: &str) -> bool {
-    std::env::var_os("PATH")
-        .map(|paths| std::env::split_paths(&paths).any(|d| d.join(name).is_file()))
-        .unwrap_or(false)
-}
 
 /// Where files unpacked from archives (for viewing or opening) go; removed on exit.
 /// A new folder only we can enter, with a name nobody can guess: in a shared

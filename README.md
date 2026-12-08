@@ -1,8 +1,8 @@
 # Duopane
 
-A keyboard-driven dual-pane file manager for Linux, written in Rust. Think fman's
-Go to and command palette, plus Double Commander's F-keys, overwrite choices,
-batch rename and archive browsing.
+A keyboard-driven dual-pane file manager for Linux (and, less tested, Windows),
+written in Rust. Think fman's Go to and command palette, plus Double Commander's
+F-keys, overwrite choices, batch rename and archive browsing.
 
 ![Duopane](docs/screenshot.png)
 
@@ -17,6 +17,21 @@ cargo run --release -- ~/Downloads ~/Music   # or pick the two folders
 Needs Rust and the ALSA headers (`libasound2-dev` on Debian/Ubuntu, `alsa-lib` on
 Arch, `alsa-lib-devel` on Fedora). `sh install.sh` installs it with a desktop
 entry; `sh packaging/build-appimage.sh` builds an AppImage.
+
+### Extras
+
+Duopane works without these, and says what's missing when a feature needs one:
+
+| Program | For | Arch | Debian / Ubuntu | Fedora |
+|---|---|---|---|---|
+| ffmpeg | video, less common music formats, length and tags in Ctrl+Q | `ffmpeg` | `ffmpeg` | `ffmpeg` |
+| poppler | PDF pages, PDF text in Find files and Ctrl+F | `poppler` | `poppler-utils` | `poppler-utils` |
+| plocate | Find files, Everywhere | `plocate` | `plocate` | `plocate` |
+| sshfs | SFTP servers in the drive menu | `sshfs` | `sshfs` | `fuse-sshfs` |
+| kio-fuse (KDE) or gvfs-smb | Windows shares | `kio-fuse` / `gvfs-smb` | `kio-fuse` / `gvfs-backends` | `kio-fuse` / `gvfs-smb` |
+
+On Arch, all at once: `sudo pacman -S --needed ffmpeg poppler plocate sshfs`.
+On Windows, ffmpeg and poppler work when they're on `PATH`.
 
 ## Keys
 
@@ -167,8 +182,14 @@ English and Swedish are built in. To change some wording, put those lines in
 
 ## Status
 
-Young but in daily use, developed on KDE Plasma (Wayland). Linux only for now.
-X11 is less tested. Not there yet: writing into archives, side-by-side file diff.
+Young but in daily use, developed on KDE Plasma (Wayland). X11 is less tested.
+Not there yet: writing into archives, side-by-side file diff.
+
+Windows works, but hasn't been tested thoroughly; build it with
+`cargo build --release`. There, the drive menu has no drives or mounting,
+files can be dragged in from other apps but not out, and Ctrl+C/V of files
+works within Duopane (other apps get their paths as text). macOS builds but
+hasn't been tried.
 
 `src/main.rs` has a map of the code. `scripts/demo.sh` starts Duopane in a
 made-up home folder for screenshots.
