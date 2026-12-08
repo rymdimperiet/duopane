@@ -23,6 +23,8 @@ pub enum Outcome {
 }
 
 impl Properties {
+    // Without Unix permissions `mode` is always None.
+    #[cfg_attr(not(unix), allow(clippy::unnecessary_literal_unwrap))]
     pub fn new(path: PathBuf) -> Properties {
         let info = crate::quickview::general(&path);
         let mut rows: Vec<(String, String)> = info.sections.into_iter().flat_map(|(_, r)| r).filter(|(k, _)| *k != tr!("qv-permissions")).collect();

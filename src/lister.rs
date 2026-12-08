@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq, Eq, Debug)]
 pub enum ListerAction {
     None,
     Close,
@@ -30,6 +30,8 @@ pub enum ListerAction {
     /// A song to play from the playlist (clicked, or the next when one ends):
     /// its place in `Playlist::tracks`.
     Track(usize),
+    /// Ctrl+C on a picture, song, video or PDF: the file goes on the clipboard.
+    CopyFile,
 }
 
 enum Content {
@@ -168,6 +170,9 @@ struct Scroll {
     view: Vec2,
     /// Scroll here on the next frame (clamped by egui, so huge means "the end").
     want: Option<Vec2>,
+    /// The scale a picture was drawn at last frame (0 before the first), to
+    /// notice a zoom and keep the right spot in place.
+    scale: f32,
 }
 
 impl Scroll {
@@ -350,7 +355,9 @@ impl Lister {
                             let room = ui.available_width();
                             let font = egui::TextStyle::Body.resolve(ui.style());
                             let (shown, cut) = crate::ui::fit_name(ui, &self.name, "", false, (room * 0.65).max(60.0), &font);
-                            let r = ui.add(egui::Label::new(egui::RichText::new(shown).strong()).truncate());
+                            // The name is a handle: drag it into another app.
+                            let r = ui.add(egui::Label::new(egui::RichText::new(shown).strong()).truncate().sense(Sense::drag())).on_hover_cursor(egui::CursorIcon::Grab);
+                            drag_out(ui, &r, &self.path);
                             if cut {
                                 r.on_hover_text(&self.name);
                             }
@@ -364,7 +371,7 @@ impl Lister {
             egui::Panel::top(self.uid.with("strip"))
                 .frame(egui::Frame::default().fill(th.bg).inner_margin(egui::Margin::symmetric(10, 6)))
                 .show(root, |ui| {
-                    if let Some(i) = strip.ui(ui) {
+                    if let Some(i) = strip.ui(ui, drag_out) {
                         if i != strip.current {
                             action = ListerAction::Show(i);
                         }
@@ -419,7 +426,7 @@ impl Lister {
                 }
                 Content::Text(_) | Content::Hex(..) => self.text_ui(ui),
                 Content::Markdown { .. } => self.markdown_ui(ui),
-                Content::Image { tex, .. } => image_ui(ui, tex, &mut self.zoom, &mut self.fit, &mut self.scroll),
+                Content::Image { tex, .. } => image_ui(ui, tex, &mut self.zoom, &mut self.fit, &mut self.scroll, &self.path),
                 Content::Pdf(pdf) => pdf_ui(ui, ctx, pdf, &self.path, &mut self.zoom, &mut self.fit, &mut self.scroll),
                 Content::Media(m) => {
                     let list = self.playlist.as_mut().filter(|p| p.tracks.len() > 1 && !m.player.video);
@@ -569,19 +576,25 @@ impl Lister {
         if pressed(Key::O) {
             let _ = open::that_detached(&self.path);
         }
+        // egui-winit turns Ctrl+C into a Copy event rather than a key.
+        let copy = ctx.input_mut(|i| {
+            let ev = i.events.iter().any(|e| matches!(e, egui::Event::Copy));
+            i.consume_key(Modifiers::COMMAND, Key::C) || ev
+        });
+        // Markdown has egui's own text selection, which copies by itself.
+        if copy && matches!(self.content, Content::Image { .. } | Content::Media(_) | Content::Pdf(_) | Content::Hex(..)) {
+            return ListerAction::CopyFile;
+        }
         if let Content::Text(doc) = &self.content {
             if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::A)) {
                 let last = doc.lines.len().saturating_sub(1);
                 self.sel = Some(((0, 0), (last, doc.lines.get(last).map_or(0, |l| l.chars().count()))));
             }
-            // egui-winit turns Ctrl+C into a Copy event rather than a key.
-            let copy = ctx.input_mut(|i| {
-                let ev = i.events.iter().any(|e| matches!(e, egui::Event::Copy));
-                i.consume_key(Modifiers::COMMAND, Key::C) || ev
-            });
             if copy {
-                if let Some(text) = self.sel.map(|s| selected_text(&doc.lines, s)).filter(|t| !t.is_empty()) {
-                    ctx.copy_text(text);
+                match self.sel.map(|s| selected_text(&doc.lines, s)).filter(|t| !t.is_empty()) {
+                    Some(text) => ctx.copy_text(text),
+                    // Nothing selected: the file itself, as elsewhere.
+                    None => return ListerAction::CopyFile,
                 }
             }
             if pressed(Key::M) {
@@ -1419,22 +1432,61 @@ fn slice_chars(s: &str, a: usize, b: usize) -> &str {
     &s[start..end.max(start)]
 }
 
-fn image_ui(ui: &mut egui::Ui, tex: &TextureHandle, zoom: &mut Option<f32>, fit: &mut f32, scroll: &mut Scroll) {
+/// Starts a file drag from the viewer (the picture, a thumbnail, the name).
+/// The app hands it to the desktop, so it can be dropped in another app, or
+/// on a pane when the viewer has a window of its own.
+pub(crate) fn drag_out(ui: &egui::Ui, r: &egui::Response, path: &Path) {
+    if r.drag_started() {
+        egui::DragAndDrop::set_payload(ui.ctx(), crate::ui::DragPayload { from: crate::ui::FROM_VIEWER, paths: vec![path.to_path_buf()] });
+    }
+}
+
+/// Where to scroll so a picture of `img` pixels, zoomed from scale `s0` in a
+/// view of `view0` scrolled to `offset`, to `s1` in a view of `view1` (scroll
+/// bars can take some room), shows the spot that was at `at0` at `at1`.
+/// A picture smaller than the view sits in its middle.
+fn zoom_offset(img: Vec2, (view0, at0): (Vec2, Vec2), (view1, at1): (Vec2, Vec2), offset: Vec2, s0: f32, s1: f32) -> Vec2 {
+    let margin = |s: f32, view: Vec2| ((img * s).max(view) - img * s) / 2.0;
+    // The spot in the picture's own pixels, then where it lands at the new scale.
+    let spot = (offset + at0 - margin(s0, view0)) / s0;
+    let to = margin(s1, view1) + spot * s1 - at1;
+    to.clamp(Vec2::ZERO, ((img * s1).max(view1) - view1).max(Vec2::ZERO))
+}
+
+fn image_ui(ui: &mut egui::Ui, tex: &TextureHandle, zoom: &mut Option<f32>, fit: &mut f32, scroll: &mut Scroll, path: &Path) {
     let size = tex.size_vec2();
     let avail = ui.available_rect_before_wrap();
     *fit = (avail.width() / size.x).min(avail.height() / size.y).min(1.0);
-    // Ctrl + mouse wheel zooms.
+    // Ctrl + mouse wheel zooms in on the spot under the pointer; the keys and
+    // buttons (which change `zoom` elsewhere) on the middle of the view.
     let zd = ui.input(|i| i.zoom_delta());
+    let mut pointer = None;
     if zd != 1.0 && ui.rect_contains_pointer(avail) {
-        let fit = (avail.width() / size.x).min(avail.height() / size.y).min(1.0);
-        *zoom = Some((zoom.unwrap_or(fit) * zd).clamp(0.05, 16.0));
+        *zoom = Some((zoom.unwrap_or(*fit) * zd).clamp(0.05, 16.0));
+        pointer = ui.input(|i| i.pointer.hover_pos()).map(|p| p - avail.min);
     }
+    let scale = zoom.unwrap_or(*fit);
+    if zoom.is_some() && scroll.scale > 0.0 && scale != scroll.scale {
+        // The view as it was (all of it when fitted) and as it will be (what
+        // the scroll area reported, once there is one).
+        let view0 = if scroll.offset == Vec2::ZERO && scroll.max == Vec2::ZERO { avail.size() } else { scroll.view };
+        let view1 = if scroll.view.x > 0.0 { scroll.view } else { avail.size() };
+        let (at0, at1) = pointer.map_or((view0 / 2.0, view1 / 2.0), |p| (p, p));
+        scroll.want = Some(zoom_offset(size, (view0, at0), (view1, at1), scroll.offset, scroll.scale, scale));
+    }
+    scroll.scale = scale;
     match *zoom {
         None => {
+            // Fitted, nothing scrolls, and all of the view shows the picture.
+            scroll.offset = Vec2::ZERO;
+            scroll.max = Vec2::ZERO;
             let s = (avail.width() / size.x).min(avail.height() / size.y).min(1.0);
             let rect = Rect::from_center_size(avail.center(), size * s);
             ui.painter().image(tex.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             ui.allocate_rect(avail, Sense::hover());
+            // Fitted, the picture can be dragged out; zoomed in, dragging pans.
+            let r = ui.interact(rect, ui.scope_id().with("picture"), Sense::drag());
+            drag_out(ui, &r, path);
         }
         Some(z) => {
             scroll.show(egui::ScrollArea::both().auto_shrink([false, false]), ui, true, |ui| {
@@ -1691,7 +1743,7 @@ mod scroll_tests {
         let mut frame = |scroll: &mut Scroll| {
             let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))), ..Default::default() };
             ctx.run_ui(input, |root| {
-                egui::CentralPanel::default().show(root, |ui| image_ui(ui, &tex, &mut zoom, &mut fit, scroll));
+                egui::CentralPanel::default().show(root, |ui| image_ui(ui, &tex, &mut zoom, &mut fit, scroll, Path::new("x.png")));
             }).drop_without_applying_deltas();
         };
         frame(&mut scroll);
@@ -2024,6 +2076,104 @@ mod scroll_tests {
         pos2(row.text_at.x + x + 1.0, row.rect.center().y)
     }
 
+    /// Zooming keeps the spot under the pointer (or the middle) where it was.
+    #[test]
+    fn zoom_keeps_the_spot_in_place() {
+        let (img, view) = (vec2(2000.0, 1000.0), vec2(800.0, 600.0));
+        let same = |at: Vec2| ((view, at), (view, at));
+        // Fitted (0.4: 800 × 400, in the middle of the view), zoomed to 1:1
+        // about the middle: the picture's middle stays in the middle.
+        let (a, b) = same(view / 2.0);
+        assert_eq!(zoom_offset(img, a, b, Vec2::ZERO, 0.4, 1.0), vec2(600.0, 200.0));
+        // About the pointer (300, 250 in the view: pixel 750, 375 of the
+        // picture, which sits 100 down), which then stays under it.
+        let at = vec2(300.0, 250.0);
+        let (a, b) = same(at);
+        let o = zoom_offset(img, a, b, Vec2::ZERO, 0.4, 1.0);
+        assert_eq!(o + at, vec2(750.0, 375.0));
+        // Zoomed again from there, about the same spot.
+        let o2 = zoom_offset(img, a, b, o, 1.0, 2.0);
+        assert_eq!(o2 + at, vec2(1500.0, 750.0));
+        // Near an edge it scrolls as far as it can, not past it.
+        let (a, b) = same(vec2(100.0, 150.0));
+        assert_eq!(zoom_offset(img, a, b, Vec2::ZERO, 0.4, 1.0), vec2(150.0, 0.0));
+        let (a, b) = same(view);
+        assert_eq!(zoom_offset(img, a, b, vec2(1200.0, 400.0), 1.0, 1.25), vec2(2500.0 - 800.0, 1250.0 - 600.0));
+        // Scroll bars narrowing the view: the middle is still the middle.
+        let small = view - vec2(10.0, 10.0);
+        assert_eq!(zoom_offset(img, (view, view / 2.0), (small, small / 2.0), Vec2::ZERO, 0.4, 1.0), vec2(605.0, 205.0));
+    }
+
+    /// A picture can be dragged out of the viewer (and so into another app),
+    /// and Ctrl+C asks for the file to go on the clipboard. So does Ctrl+C on
+    /// text with nothing selected.
+    #[test]
+    fn pictures_drag_out_and_copy_as_files() {
+        let dir = std::env::temp_dir().join(format!("duopane-dragout-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pic = dir.join("dot.png");
+        image::RgbImage::from_pixel(1600, 1200, image::Rgb([200, 40, 40])).save(&pic).unwrap();
+        let mut l = Lister::open(&pic, Mode::Auto, false, Vec::new());
+        let ctx = egui::Context::default();
+        // As in the app: a scroll position set past the old edge stays put.
+        theme::no_rubber_band(&ctx);
+        let mut time = 0.0;
+        let mut frame = |l: &mut Lister, events: Vec<egui::Event>| {
+            time += 1.0 / 60.0;
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 700.0))), events, time: Some(time), ..Default::default() };
+            let mut action = ListerAction::None;
+            let mut vol = 1.0;
+            ctx.run_ui(input, |root| action = l.ui(root, &mut vol)).drop_without_applying_deltas();
+            action
+        };
+        let t = std::time::Instant::now();
+        while !matches!(l.content, Content::Image { .. }) {
+            frame(&mut l, vec![]);
+            assert!(t.elapsed() < Duration::from_secs(10), "never loaded");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        frame(&mut l, vec![]);
+        assert_eq!(frame(&mut l, vec![egui::Event::Copy]), ListerAction::CopyFile);
+
+        // The + key zooms in on the middle of the view, not the top left.
+        let plus = egui::Event::Key { key: Key::Plus, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        for _ in 0..3 {
+            frame(&mut l, vec![plus.clone()]);
+            frame(&mut l, vec![]);
+            frame(&mut l, vec![]);
+        }
+        assert!(l.scroll.max.x > 100.0 && l.scroll.max.y > 100.0, "zoomed past the window");
+        assert!((l.scroll.offset - l.scroll.max / 2.0).length() < 2.0, "off the middle: {:?} of {:?}", l.scroll.offset, l.scroll.max);
+
+        let zero = egui::Event::Key { key: Key::Num0, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        frame(&mut l, vec![zero]);
+        frame(&mut l, vec![]);
+
+        // Press on the middle of the picture and move: a file drag starts.
+        let at = pos2(450.0, 380.0);
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        frame(&mut l, vec![egui::Event::PointerMoved(at)]);
+        frame(&mut l, vec![button(true)]);
+        for i in 1..=5 {
+            frame(&mut l, vec![egui::Event::PointerMoved(at + vec2(10.0 * i as f32, 0.0))]);
+        }
+        let payload = egui::DragAndDrop::payload::<crate::ui::DragPayload>(&ctx).expect("a drag started");
+        assert_eq!((payload.from, payload.paths.clone()), (crate::ui::FROM_VIEWER, vec![pic.clone()]));
+
+        let txt = dir.join("note.txt");
+        std::fs::write(&txt, "hello\n").unwrap();
+        let mut l = Lister::open(&txt, Mode::Text, false, Vec::new());
+        let mut f = Frames { ctx: egui::Context::default(), time: 0.0 };
+        f.open(&mut l);
+        let mut vol = 1.0;
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 700.0))), events: vec![egui::Event::Copy], ..Default::default() };
+        let mut action = ListerAction::None;
+        f.ctx.run_ui(input, |root| action = l.ui(root, &mut vol)).drop_without_applying_deltas();
+        assert_eq!(action, ListerAction::CopyFile);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Text can be selected with the mouse and copied: dragging across lines,
     /// Shift+click to extend, double click for a word, Ctrl+A for everything.
     #[test]
@@ -2192,3 +2342,5 @@ mod scroll_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+

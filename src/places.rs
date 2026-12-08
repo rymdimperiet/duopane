@@ -305,6 +305,8 @@ enum Update {
 
 /// Everything for the menu, gathered without waiting on any drive.
 pub fn gather(bookmarks: &[PathBuf], sftp_recent: &[String], remounts: &[Remount]) -> Vec<Place> {
+    #[cfg(not(target_os = "linux"))]
+    let _ = (sftp_recent, remounts);
     let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
     let mut out = vec![Place::folder(Section::Places, &tr!("places-home"), home.clone())];
     #[cfg(not(windows))]
@@ -1064,14 +1066,15 @@ fn mount_again(again: &Again) -> Result<Done, MountError> {
             point
         }
         Again::Command { args, point } => {
-            use std::os::unix::process::CommandExt;
             let (program, rest) = args.split_first().ok_or_else(|| tr!("mount-nothing-to-run"))?;
             let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
             // Its own process group, so it outlives Duopane (and its terminal).
-            let mut child = std::process::Command::new(program)
+            let mut cmd = std::process::Command::new(program);
+            #[cfg(unix)]
+            std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+            let mut child = cmd
                 .args(rest)
                 .current_dir(home)
-                .process_group(0)
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::piped())

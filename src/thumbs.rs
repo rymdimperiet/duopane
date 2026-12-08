@@ -67,8 +67,9 @@ impl Strip {
         self.thumbs.retain(|p, t| keep.contains(p) || matches!(t, Thumb::Waiting));
     }
 
-    /// Draws the strip; returns the picture clicked, if one was.
-    pub fn ui(&mut self, ui: &mut egui::Ui) -> Option<usize> {
+    /// Draws the strip; returns the picture clicked, if one was. `drag` is
+    /// handed each thumbnail's response and picture, to start a file drag.
+    pub fn ui(&mut self, ui: &mut egui::Ui, mut drag: impl FnMut(&egui::Ui, &egui::Response, &std::path::Path)) -> Option<usize> {
         let ctx = ui.ctx().clone();
         while let Ok((p, img)) = self.rx.try_recv() {
             let t = match img {
@@ -83,11 +84,20 @@ impl Strip {
         let mut clicked = None;
         let mut wanted = Vec::new();
         let center = std::mem::take(&mut self.center);
+        // The strip only goes sideways: a plain mouse wheel over it scrolls it
+        // along (egui's own horizontal scrolling only listens to Shift+wheel).
+        let strip = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), cell.y + 12.0));
+        if ui.rect_contains_pointer(strip) {
+            ui.input_mut(|i| {
+                let d = i.smooth_scroll_delta;
+                i.smooth_scroll_delta = vec2(d.x + d.y, 0.0);
+            });
+        }
         egui::ScrollArea::horizontal().id_salt("thumb_strip").auto_shrink([false, true]).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 for (i, p) in self.pictures.iter().enumerate() {
-                    let (rect, r) = ui.allocate_exact_size(cell, Sense::click());
+                    let (rect, r) = ui.allocate_exact_size(cell, Sense::click_and_drag());
                     if i == self.current && center {
                         ui.scroll_to_rect(rect, Some(egui::Align::Center));
                     }
@@ -115,6 +125,7 @@ impl Strip {
                     }
                     let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                     crate::a11y::row(&r, || name.clone(), Some(i == self.current));
+                    drag(ui, &r, p);
                     if r.on_hover_text(&name).clicked() {
                         clicked = Some(i);
                     }
@@ -214,7 +225,7 @@ mod tests {
         let frame = |s: &mut Strip, events: Vec<egui::Event>| {
             let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1200.0, 200.0))), events, ..Default::default() };
             let mut got = None;
-            ctx.run_ui(input, |ui| got = s.ui(ui)).drop_without_applying_deltas();
+            ctx.run_ui(input, |ui| got = s.ui(ui, |_, _, _| {})).drop_without_applying_deltas();
             got
         };
         let t = std::time::Instant::now();
@@ -234,5 +245,33 @@ mod tests {
         frame(&mut s, vec![egui::Event::PointerMoved(at), button(true)]);
         assert_eq!(frame(&mut s, vec![button(false)]), Some(0));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A plain (up-and-down) mouse wheel over the strip scrolls it sideways.
+    #[test]
+    fn the_wheel_scrolls_the_strip() {
+        let pictures: Vec<PathBuf> = (0..40).map(|i| PathBuf::from(format!("/nowhere/duopane-wheel/{i}.png"))).collect();
+        let mut s = Strip::new(PathBuf::from("/nowhere/duopane-wheel"), pictures, 0);
+        let ctx = egui::Context::default();
+        let mut time = 0.0;
+        let mut frame = |s: &mut Strip, events: Vec<egui::Event>| {
+            time += 1.0 / 60.0;
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 200.0))), events, time: Some(time), ..Default::default() };
+            let mut got = None;
+            ctx.run_ui(input, |ui| got = s.ui(ui, |_, _, _| {})).drop_without_applying_deltas();
+            got
+        };
+        let at = pos2(10.0, 30.0);
+        frame(&mut s, vec![egui::Event::PointerMoved(at)]);
+        let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -600.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Default::default() };
+        frame(&mut s, vec![wheel]);
+        for _ in 0..60 {
+            frame(&mut s, vec![]);
+        }
+        // What's under the pointer at the far left is now further along.
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        frame(&mut s, vec![button(true)]);
+        let picked = frame(&mut s, vec![button(false)]);
+        assert!(picked.is_some_and(|i| i > 0), "still at the start: {picked:?}");
     }
 }

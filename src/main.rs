@@ -27,7 +27,8 @@
 //! - `stack.rs` – the stack (Ctrl+G): files gathered from anywhere, shown under the panes
 //! - `checksum.rs` – SHA-256 checksums, checked against SHA256SUMS and the like
 //! - `native_drag.rs` – drag and drop with other apps on Wayland
-//! - `theme.rs`    – colour schemes, fonts and sizes
+//! - `theme.rs`    – colours, fonts and sizes
+//! - `schemes.rs`  – colour schemes as files (`themes/`, and your own)
 //! - `icons.rs`    – file-type icons (a few Nerd Font icons in assets/icons.ttf)
 //! - `update.rs`   – asks GitHub once a day whether a newer version is out
 //! - `filetypes.rs` – which kind a file is (picture, music, archive…), for its colour
@@ -37,6 +38,10 @@
 //! - `crash.rs`    – crash.log, and telling about it at the next start
 //! - `thumb_cache.rs` – the thumbnails programs share (~/.cache/thumbnails)
 //! - `filemanager1.rs` – other apps' "Show in folder", over D-Bus
+
+// Mounting, drive lists and Wayland drag and drop are Linux only; elsewhere
+// their code is built but never called.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 // First, so `tr!` can be used in all the others.
 #[macro_use]
@@ -72,6 +77,7 @@ mod quickview;
 mod rename;
 mod search;
 mod search_ui;
+mod schemes;
 mod settings;
 mod smb;
 mod shared_file;
@@ -100,6 +106,8 @@ pub fn icon() -> Option<std::sync::Arc<eframe::egui::IconData>> {
 
 fn main() -> eframe::Result<()> {
     crash::install();
+    // Fonts are found and read while the window opens.
+    theme::warm_up();
     // Optional: `duopane <left folder> [right folder]`
     let args: Vec<std::path::PathBuf> = std::env::args_os().skip(1).map(Into::into).collect();
     #[cfg(target_os = "linux")]

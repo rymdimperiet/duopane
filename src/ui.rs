@@ -12,9 +12,13 @@ use std::time::Duration;
 
 /// Files being dragged with the mouse from one of the panes.
 pub(crate) struct DragPayload {
+    /// The pane it came from, or `FROM_VIEWER`.
     pub from: usize,
     pub paths: Vec<PathBuf>,
 }
+
+/// `DragPayload::from` for a file dragged out of the viewer.
+pub(crate) const FROM_VIEWER: usize = usize::MAX;
 
 impl App {
     pub(crate) fn bottom_bar(&mut self, root: &mut egui::Ui) {
@@ -508,7 +512,7 @@ fn pane_ui(ui: &mut egui::Ui, pane: &mut Pane, idx: usize, active: bool, keys: b
     }
     if let Some(p) = resp.response.dnd_release_payload::<DragPayload>().filter(|p| from_other(p)) {
         let mv = ui.input(|i| i.modifiers.shift);
-        actions.push(Action::Drop { from: Some(p.from), to: idx, paths: p.paths.clone(), dest: pane.path.clone(), mv });
+        actions.push(Action::Drop { from: (p.from != FROM_VIEWER).then_some(p.from), to: idx, paths: p.paths.clone(), dest: pane.path.clone(), mv });
     }
 }
 
@@ -802,7 +806,7 @@ fn row_ui(
         }
         if let Some(p) = r.dnd_release_payload::<DragPayload>().filter(|p| !into_itself(p)) {
             let mv = ui.input(|i| i.modifiers.shift);
-            actions.push(Action::Drop { from: Some(p.from), to: idx, paths: p.paths.clone(), dest: e.path.clone(), mv });
+            actions.push(Action::Drop { from: (p.from != FROM_VIEWER).then_some(p.from), to: idx, paths: p.paths.clone(), dest: e.path.clone(), mv });
         }
     }
     if r.clicked() {

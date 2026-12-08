@@ -527,7 +527,7 @@ impl App {
                     (None, None) => None,
                 }
             }
-            A::None | A::Close | A::Detach => None,
+            A::None | A::Close | A::Detach | A::CopyFile => None,
         }?;
         let hex = l.mode == crate::lister_load::Mode::Hex && matches!(action, A::Next | A::Prev);
         Some((path, if hex { l.mode } else { crate::lister_load::Mode::Auto }))
@@ -751,8 +751,41 @@ impl App {
         }
     }
 
+    /// "Save as a scheme" in Appearance: what's on screen (the scheme and your
+    /// own colours over it) becomes a scheme file of its own, which is then
+    /// picked, and your own colours (now in it) are cleared. Returns whether the
+    /// settings changed.
+    pub(crate) fn save_scheme(&mut self) -> bool {
+        let scheme = crate::theme::scheme_in_use(&self.settings);
+        match crate::schemes::save_new(&scheme) {
+            Ok((name, file)) => {
+                crate::schemes::reload();
+                self.settings.color_scheme = name;
+                let mut probe = scheme;
+                self.settings.custom_colors.retain(|k, _| !probe.set(k, egui::Color32::BLACK));
+                self.set_status(tr!("scheme-saved", file = crate::app::tilde(&file)), false);
+                true
+            }
+            Err(e) => {
+                self.set_status(tr!("scheme-save-failed", error = e), true);
+                false
+            }
+        }
+    }
+
+    /// Opens the folder for your own scheme files (made if it isn't there).
+    pub(crate) fn open_schemes_folder(&mut self) {
+        let Some(dir) = crate::schemes::user_dir() else { return };
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            return self.set_status(tr!("scheme-save-failed", error = e.to_string()), true);
+        }
+        let _ = open::that_detached(&dir);
+    }
+
     /// F12: colour scheme and fonts.
     pub fn open_appearance(&mut self) {
+        // Scheme files may have been added or changed since.
+        crate::schemes::reload();
         self.modal = Some(Modal::Appearance { ui_filter: String::new(), mono_filter: String::new() });
     }
 
@@ -891,6 +924,12 @@ impl App {
         if paths.is_empty() {
             return;
         }
+        self.clip_paths(ctx, paths, cut);
+    }
+
+    /// Puts `paths` on the clipboard: as files on Wayland, as text elsewhere.
+    /// Also Ctrl+C in the viewer, for the file shown.
+    pub(crate) fn clip_paths(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>, cut: bool) {
         #[cfg(target_os = "linux")]
         let as_files = self.native_drag.as_ref().is_some_and(|nd| nd.set_clipboard(&paths, cut));
         #[cfg(not(target_os = "linux"))]
@@ -1248,6 +1287,7 @@ impl App {
     }
 
     pub fn reload_settings(&mut self, ctx: &egui::Context) {
+        crate::schemes::reload();
         let (s, err) = Settings::load();
         self.files.0.reset(&s);
         self.settings = s;
@@ -1661,6 +1701,7 @@ fn make_temp_area() -> Result<PathBuf, String> {
         let mut h = std::collections::hash_map::RandomState::new().build_hasher();
         h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos());
         let dir = root.join(format!("duopane-{}-{:016x}", std::process::id(), h.finish()));
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut b = std::fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
@@ -1998,10 +2039,7 @@ impl App {
             Err(e) => self.set_status(e, true),
         }
         #[cfg(not(target_os = "linux"))]
-        {
-            let _ = ctx;
-            self.set_status(tr!("default-fm-linux-only"), true);
-        }
+        self.set_status(tr!("default-fm-linux-only"), true);
     }
 
     pub fn stop_default_file_manager(&mut self) {

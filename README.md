@@ -97,7 +97,8 @@ runs down the right (M hides it). Ctrl+F finds text; Enter and Shift+Enter step
 to the next and previous match. Music gets a list of the folder's other songs, played one
 after another. D detaches the viewer into a window of its own, so you can go
 on in the panes (several at once, each with its own volume); O opens the file
-in its usual app.
+in its usual app. The picture, a thumbnail or the file name at the top can be
+dragged into another app, and Ctrl+C copies the file (with nothing selected).
 
 **Quick view** (Ctrl+Q) puts the details of the file under the cursor in the
 other pane: size, permissions, EXIF, tags, PDF info, archive contents, folder
@@ -148,6 +149,10 @@ Everything else is in the file:
 - Custom commands get `{path}`, `{dir}`, `{other}` and `{selected}`, quoted.
 - Lister plugins print text or a PNG/JPEG (`"output": "image"`).
 - Colour keys are listed in `src/theme.rs`.
+- **Colour schemes** are files: the built-in ones are in [`themes/`](themes),
+  your own go in `~/.config/duopane/themes/` (one `.json` file each, with the
+  same colour keys; what's left out comes from Duopane Dark or Light). "Save as a
+  scheme" in Appearance (F12) turns the colours on screen into one.
 - `"wheel_rows": 3` is how many rows a notch of the mouse wheel scrolls.
 - `"check_for_updates": false` stops the daily check for a new release on GitHub.
   Nothing is downloaded automatically.

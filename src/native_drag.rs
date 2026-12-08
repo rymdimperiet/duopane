@@ -100,6 +100,9 @@ struct Shared {
     own_clip: Option<(Vec<PathBuf>, bool)>,
     /// Keyboard modifier state: Control held (and nothing but Control).
     ctrl_only: bool,
+    /// The window the mouse is over (the main one or a detached viewer):
+    /// a drag starts from there.
+    under: Option<WlSurface>,
 }
 
 /// Files on the clipboard, and whether they were cut (to be moved) or copied.
@@ -136,6 +139,8 @@ struct State {
     /// Ctrl+V seen on our keyboard.
     paste_tx: mpsc::Sender<()>,
     ctx: eframe::egui::Context,
+    /// The main window. Drags over a detached viewer aren't drops on it.
+    main: WlSurface,
 }
 
 impl State {
@@ -193,6 +198,7 @@ impl NativeDrag {
             tx,
             paste_tx,
             ctx,
+            main: surface.clone(),
         };
         // Learn the seat's capabilities (and so get a pointer) before going on.
         queue.roundtrip(&mut state).ok()?;
@@ -268,7 +274,8 @@ impl NativeDrag {
         if self.manager.version() >= 3 {
             source.set_actions(DndAction::Copy | DndAction::Move);
         }
-        self.device.start_drag(Some(&source), &self.surface, None, serial);
+        let origin = self.shared.lock().ok().and_then(|s| s.under.clone()).unwrap_or_else(|| self.surface.clone());
+        self.device.start_drag(Some(&source), &origin, None, serial);
         debug!("start_drag with press serial {serial}: {} file(s)", paths.len());
         self.conn.flush().is_ok()
     }
@@ -494,6 +501,7 @@ impl Dispatch<WlPointer, ()> for State {
                 debug!("press, serial {serial}");
             }
             wl_pointer::Event::Button { .. } => shared.press = None,
+            wl_pointer::Event::Enter { surface, .. } => shared.under = Some(surface),
             _ => {}
         }
     }
@@ -502,10 +510,14 @@ impl Dispatch<WlPointer, ()> for State {
 impl Dispatch<WlDataDevice, ()> for State {
     fn event(state: &mut Self, _: &WlDataDevice, event: wl_data_device::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         match event {
-            wl_data_device::Event::Enter { serial, x, y, id: Some(offer), .. } => {
+            wl_data_device::Event::Enter { serial, surface, x, y, id: Some(offer) } => {
                 let Ok(mut shared) = state.shared.lock() else { return };
-                let ours = shared.ours;
-                let accepted = ours || offer_has(&offer, URI_LIST);
+                // Only the main window takes drops: what's dropped is handed to
+                // its panes at these coordinates, and a detached viewer's would
+                // land on whatever pane happens to be there.
+                let main = surface == state.main;
+                let ours = shared.ours && main;
+                let accepted = main && (ours || offer_has(&offer, URI_LIST));
                 // Say we'd take the files, so the pointer shows a drop is possible:
                 // ours as copy or move (Shift), other apps' as a copy only.
                 offer.accept(serial, accepted.then(|| URI_LIST.to_string()));

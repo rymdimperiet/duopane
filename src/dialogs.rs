@@ -534,6 +534,7 @@ impl App {
                 let (_, esc) = enter_esc(ctx);
                 close = esc;
                 let mut changed = false;
+                let (mut save_scheme, mut open_folder) = (false, false);
                 dialog(ctx, &tr!("look-title")).show(ctx, |ui| {
                     ui.set_width(520.0);
                     // Scrolls when the window is too short for all of it.
@@ -541,12 +542,31 @@ impl App {
                     egui::ScrollArea::vertical().max_height(room).auto_shrink([false, true]).show(ui, |ui| {
                         egui::Grid::new("appearance").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
                             ui.label(tr!("look-scheme"));
-                            egui::ComboBox::from_id_salt("scheme").width(300.0).selected_text(self.settings.color_scheme.clone()).show_ui(ui, |ui| {
-                                for (name, _) in theme::SCHEMES {
-                                    if ui.selectable_label(self.settings.color_scheme == *name, *name).clicked() {
-                                        self.settings.color_scheme = name.to_string();
-                                        changed = true;
+                            ui.vertical(|ui| {
+                                egui::ComboBox::from_id_salt("scheme").width(300.0).selected_text(self.settings.color_scheme.clone()).show_ui(ui, |ui| {
+                                    let all = crate::schemes::all();
+                                    for (i, s) in all.iter().enumerate() {
+                                        // Your own after the built-in ones, below a line.
+                                        if i > 0 && s.file.is_some() && all[i - 1].file.is_none() {
+                                            ui.separator();
+                                        }
+                                        let r = ui.selectable_label(self.settings.color_scheme == s.name, s.name.as_str());
+                                        let r = match &s.file {
+                                            Some(f) => r.on_hover_text(tilde(f)),
+                                            None => r,
+                                        };
+                                        if r.clicked() {
+                                            self.settings.color_scheme = s.name.clone();
+                                            changed = true;
+                                        }
                                     }
+                                });
+                                ui.horizontal(|ui| {
+                                    save_scheme = ui.small_button(tr!("look-save-scheme")).on_hover_text(tr!("look-save-scheme-tip")).clicked();
+                                    open_folder = ui.small_button(tr!("look-schemes-folder")).on_hover_text(tr!("look-schemes-folder-tip", path = crate::schemes::user_dir().map(|d| tilde(&d)).unwrap_or_default())).clicked();
+                                });
+                                for p in crate::schemes::problems().iter() {
+                                    ui.label(egui::RichText::new(p).color(theme::c().error).small());
                                 }
                             });
                             ui.end_row();
@@ -700,6 +720,12 @@ impl App {
                         close = true;
                     }
                 });
+                if save_scheme {
+                    changed |= self.save_scheme();
+                }
+                if open_folder {
+                    self.open_schemes_folder();
+                }
                 if changed {
                     theme::apply(ctx, &self.settings);
                     self.dirty = true;

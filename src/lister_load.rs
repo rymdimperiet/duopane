@@ -605,6 +605,8 @@ fn rtf_text(rtf: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    // The tree it expects has a symbolic link in it.
+    #[cfg(unix)]
     #[test]
     fn folder_trees() {
         let base = std::env::temp_dir().join(format!("duopane-tree-{}", std::process::id()));
@@ -617,7 +619,6 @@ mod tests {
         std::fs::write(root.join("src/bin/tool10.rs"), b"").unwrap();
         std::fs::write(root.join("src/bin/tool2.rs"), b"").unwrap();
         std::fs::write(root.join(".env"), b"secret").unwrap();
-        #[cfg(unix)]
         std::os::unix::fs::symlink("src/main.rs", root.join("link")).unwrap();
         let tree = folder_tree(&root, false);
         let expected = "Project/

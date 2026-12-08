@@ -914,7 +914,9 @@ impl App {
             if closed || action == crate::lister::ListerAction::Close {
                 continue;
             }
-            if action != crate::lister::ListerAction::None {
+            if action == crate::lister::ListerAction::CopyFile {
+                self.clip_paths(ctx, vec![d.lister.path.clone()], false);
+            } else if action != crate::lister::ListerAction::None {
                 ctx.forget_all_images();
             }
             if let Some((path, mode)) = App::detached_next(&d, &action) {
@@ -933,7 +935,7 @@ impl App {
         let action = l.ui(root, &mut volume);
         self.keep_lister_settings(volume, &l);
         self.lister = Some(l);
-        if !matches!(action, crate::lister::ListerAction::None) {
+        if !matches!(action, crate::lister::ListerAction::None | crate::lister::ListerAction::CopyFile) {
             // Pictures in Markdown and web pages stay in egui's cache until
             // forgotten, which adds up over a long session.
             root.ctx().forget_all_images();
@@ -946,6 +948,11 @@ impl App {
             crate::lister::ListerAction::Show(i) => self.lister_show_picture(i),
             crate::lister::ListerAction::Track(i) => self.lister_play_track(i),
             crate::lister::ListerAction::Detach => self.detach_lister(),
+            crate::lister::ListerAction::CopyFile => {
+                if let Some(path) = self.lister.as_ref().map(|l| l.path.clone()) {
+                    self.clip_paths(ctx, vec![path], false);
+                }
+            }
         }
         ctx.request_repaint_after(Duration::from_millis(500));
     }
@@ -962,7 +969,7 @@ impl App {
             }
             let Some(p) = egui::DragAndDrop::payload::<crate::ui::DragPayload>(ctx) else { return };
             // Files inside an archive aren't real files yet: those drags stay in the window.
-            if self.panes[p.from].archive.is_none() && nd.start(&p.paths) {
+            if self.panes.get(p.from).is_none_or(|pane| pane.archive.is_none()) && nd.start(&p.paths) {
                 self.native_dragging = true;
             }
         }

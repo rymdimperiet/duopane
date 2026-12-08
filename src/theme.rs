@@ -1,6 +1,7 @@
-//! Colour schemes, fonts and sizes.
+//! Colours, fonts and sizes.
 //!
-//! Pick a scheme and fonts in the Appearance dialog (F12). Single colours can be
+//! Pick a scheme and fonts in the Appearance dialog (F12). The schemes are files
+//! (see `schemes.rs`). Single colours can be
 //! overridden in the settings file under `custom_colors`, e.g. `"folder": "#ffcc00"`.
 //! Keys: bg, pane, header, border, accent, text, dim, folder, symlink, selected,
 //! cursor, cursor_inactive, cursor_text (text on a bright cursor bar; chosen by
@@ -12,6 +13,7 @@ use crate::settings::Settings;
 use eframe::egui::{self, Color32, FontFamily, FontId, TextStyle};
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Copy, Debug)]
@@ -46,52 +48,31 @@ const fn hex(v: u32) -> Color32 {
     Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
 }
 
-#[allow(clippy::too_many_arguments)]
-const fn t(light: bool, bg: u32, pane: u32, header: u32, border: u32, accent: u32, text: u32, dim: u32,
-           folder: u32, symlink: u32, selected: u32, cursor: u32, cursor_inactive: u32, error: u32, ok: u32) -> Theme {
-    Theme {
-        light, bg: hex(bg), pane: hex(pane), header: hex(header), border: hex(border), accent: hex(accent),
-        text: hex(text), dim: hex(dim), folder: hex(folder), symlink: hex(symlink), selected: hex(selected),
-        cursor: hex(cursor), cursor_inactive: hex(cursor_inactive), error: hex(error), ok: hex(ok), stripe: None, cursor_text: None, cursor_frame: false,
-        files: None,
-    }
-}
-
 /// The scheme a new install starts with.
 pub const DEFAULT_SCHEME: &str = "Gruvbox Dark";
 
-/// The built-in colour schemes. Add your own here.
-pub const SCHEMES: &[(&str, Theme)] = &[
-    ("Duopane Dark", t(false, 0x1b1d22, 0x21242a, 0x2a2e36, 0x343942, 0x4c9aff, 0xd6d9df, 0x8b919c,
-                       0x8cc8ff, 0xb49cff, 0xffb454, 0x2b4f7d, 0x333841, 0xff6b6b, 0x7ed38c)),
-    ("Duopane Light", t(true, 0xe9ecf0, 0xffffff, 0xdfe3e8, 0xc5cbd3, 0x2f6fd6, 0x1f2328, 0x646d78,
-                        0x1d5fbf, 0x7a4fd6, 0xc2410c, 0xcfe0fb, 0xe3e7ec, 0xc62828, 0x2e7d32)),
-    ("Commander Blue", t(false, 0x000060, 0x0000a8, 0x00007a, 0x5f87ff, 0x55ffff, 0x55ffff, 0x9fb4ff,
-                         0xffffff, 0xff9fff, 0xffff55, 0x008080, 0x00008a, 0xff5555, 0x55ff55)),
-    ("Solarized Dark", t(false, 0x002b36, 0x073642, 0x0b3f4c, 0x2a5561, 0x268bd2, 0x93a1a1, 0x657b83,
-                         0x2aa198, 0x6c71c4, 0xb58900, 0x114d5e, 0x0b3f4c, 0xdc322f, 0x859900)),
-    ("Nord", t(false, 0x2e3440, 0x3b4252, 0x434c5e, 0x4c566a, 0x88c0d0, 0xe5e9f0, 0xa3abb9,
-               0x81a1c1, 0xb48ead, 0xebcb8b, 0x4c5f7a, 0x434c5e, 0xbf616a, 0xa3be8c)),
-    ("Gruvbox Dark", t(false, 0x1d2021, 0x282828, 0x32302f, 0x504945, 0x83a598, 0xebdbb2, 0xa89984,
-                       0x83a598, 0xd3869b, 0xfabd2f, 0x83a598, 0x3c3836, 0xfb4934, 0xb8bb26)),
-    ("High Contrast", t(false, 0x000000, 0x000000, 0x1a1a1a, 0xffffff, 0xffff00, 0xffffff, 0xd0d0d0,
-                        0x00ffff, 0xff80ff, 0xffff00, 0x0000c0, 0x303030, 0xff4040, 0x40ff40)),
-];
-
-/// Each scheme's colours for the kinds of file: picture, video, music, document,
-/// archive, code, program, temporary. Each is readable on the scheme's background
-/// (WCAG contrast 4.5, temporary 3) and clearly apart from its folder, selection,
-/// link and text colours and from each other; the scheme's own palette colours are
-/// used where they pass. Change with care: test the same way before swapping one.
-const FILE_COLORS: &[(&str, [u32; 8])] = &[
-    ("Duopane Dark", [0xf5a3c7, 0xeb91f3, 0x6fd6c8, 0xefe2be, 0xf28b82, 0xa8d98b, 0xe6e36b, 0x6b717c]),
-    ("Duopane Light", [0xc2185b, 0x8f23a4, 0x0f857b, 0x6d4c41, 0xd5393e, 0x2e7d32, 0x8b7504, 0x8d949a]),
-    ("Commander Blue", [0xff55ff, 0xe2a7e2, 0x56fbd1, 0xd6c4b3, 0xfb6456, 0x55ff55, 0xafff5f, 0x8787af]),
-    ("Solarized Dark", [0xfb60a0, 0xbb90da, 0x05a7c7, 0xeee8d5, 0xfb6c56, 0x60ac39, 0xc6b353, 0x707d89]),
-    ("Nord", [0xfdb4df, 0xcfa7ec, 0x94d5db, 0xd1c0a9, 0xf39599, 0xa3be8c, 0xf0a882, 0x848fa4]),
-    ("Gruvbox Dark", [0xfdc3d7, 0xdb94db, 0x8ec07c, 0xbb9e81, 0xfa563d, 0xb8bb26, 0xfe8019, 0x7c6f64]),
-    ("High Contrast", [0xff80c0, 0xc383f1, 0x00ff80, 0xe0e0a0, 0xff6060, 0x84fc79, 0xff9000, 0x80878e]),
-];
+/// All black: what a scheme file's colours are written over (see `schemes.rs`).
+pub const BLANK: Theme = Theme {
+    light: false,
+    bg: Color32::BLACK,
+    pane: Color32::BLACK,
+    header: Color32::BLACK,
+    border: Color32::BLACK,
+    accent: Color32::BLACK,
+    text: Color32::BLACK,
+    dim: Color32::BLACK,
+    folder: Color32::BLACK,
+    symlink: Color32::BLACK,
+    selected: Color32::BLACK,
+    cursor: Color32::BLACK,
+    cursor_inactive: Color32::BLACK,
+    error: Color32::BLACK,
+    ok: Color32::BLACK,
+    stripe: None,
+    cursor_text: None,
+    cursor_frame: false,
+    files: None,
+};
 
 /// The colour for a file's name: your own file types first, then its kind
 /// (None: not coloured).
@@ -113,7 +94,8 @@ pub fn file_color(cat: crate::filetypes::Category) -> Option<Color32> {
 thread_local! {
     /// Your own file types: their extensions and colour (from the settings).
     static OWN_TYPES: std::cell::RefCell<Vec<(Vec<String>, Color32)>> = const { std::cell::RefCell::new(Vec::new()) };
-    static CURRENT: Cell<Theme> = const { Cell::new(SCHEMES[0].1) };
+    // Duopane Dark until the settings are applied (and in tests that draw without them).
+    static CURRENT: Cell<Theme> = Cell::new(crate::schemes::find("Duopane Dark").map_or(BLANK, |s| s.theme));
 }
 
 /// The colours in use right now.
@@ -136,16 +118,18 @@ pub fn on_bar(normal: Color32) -> Color32 {
     c().cursor_text.unwrap_or(normal)
 }
 
+/// How bright a colour looks, 0 (black) to 1 (white), as WCAG reckons it.
+pub fn luminance(c: Color32) -> f32 {
+    let f = |v: u8| {
+        let v = v as f32 / 255.0;
+        if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * f(c.r()) + 0.7152 * f(c.g()) + 0.0722 * f(c.b())
+}
+
 /// WCAG contrast ratio between two colours (1 to 21).
 pub fn contrast(a: Color32, b: Color32) -> f32 {
-    let lum = |c: Color32| {
-        let f = |v: u8| {
-            let v = v as f32 / 255.0;
-            if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
-        };
-        0.2126 * f(c.r()) + 0.7152 * f(c.g()) + 0.0722 * f(c.b())
-    };
-    let (x, y) = (lum(a), lum(b));
+    let (x, y) = (luminance(a), luminance(b));
     (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
 
@@ -167,54 +151,30 @@ pub fn no_rubber_band(ctx: &egui::Context) {
     });
 }
 
-pub fn apply(ctx: &egui::Context, s: &Settings) {
-    let scheme = |name: &str| SCHEMES.iter().find(|(n, _)| *n == name).map(|x| x.1);
-    let mut th = scheme(&s.color_scheme).or_else(|| scheme(DEFAULT_SCHEME)).unwrap_or(SCHEMES[0].1);
+/// The scheme the settings pick, with their own colours (`custom_colors`)
+/// put over it: what's on screen, as a scheme (see "Save as a scheme").
+pub fn scheme_in_use(s: &Settings) -> crate::schemes::Scheme {
+    let mut scheme = crate::schemes::find(&s.color_scheme)
+        .or_else(|| crate::schemes::find(DEFAULT_SCHEME))
+        .unwrap_or_else(|| crate::schemes::all()[0].clone());
     for (k, v) in &s.custom_colors {
-        let Some(col) = parse_hex(v) else { continue };
-        let slot = match k.as_str() {
-            "bg" => &mut th.bg,
-            "pane" => &mut th.pane,
-            "header" => &mut th.header,
-            "border" => &mut th.border,
-            "accent" => &mut th.accent,
-            "text" => &mut th.text,
-            "dim" => &mut th.dim,
-            "folder" => &mut th.folder,
-            "symlink" => &mut th.symlink,
-            "selected" => &mut th.selected,
-            "cursor" => &mut th.cursor,
-            "cursor_inactive" => &mut th.cursor_inactive,
-            "error" => &mut th.error,
-            "ok" => &mut th.ok,
-            _ => continue,
-        };
-        *slot = col;
-    }
-    // File kinds: the scheme's colours (light schemes fall back to Duopane Light's,
-    // dark ones to Duopane Dark's), each overridable by its key in custom_colors.
-    th.files = s.color_file_types.then(|| {
-        let fallback = if th.light { FILE_COLORS[1].1 } else { FILE_COLORS[0].1 };
-        let base = FILE_COLORS.iter().find(|(n, _)| *n == s.color_scheme).map_or(fallback, |x| x.1);
-        let mut out = base.map(hex);
-        for (i, cat) in crate::filetypes::Category::ALL.iter().enumerate() {
-            if let Some(col) = s.custom_colors.get(cat.key()).and_then(|v| parse_hex(v)) {
-                out[i] = col;
-            }
+        if let Some(col) = parse_hex(v) {
+            scheme.set(k, col);
         }
-        out
-    });
-    th.cursor_text = s.custom_colors.get("cursor_text").and_then(|v| parse_hex(v)).or_else(|| (contrast(th.text, th.cursor) < 3.0).then_some(th.bg));
+    }
+    scheme
+}
+
+pub fn apply(ctx: &egui::Context, s: &Settings) {
+    let scheme = scheme_in_use(s);
+    let mut th = scheme.theme;
+    th.files = s.color_file_types.then_some(scheme.files);
+    th.cursor_text = scheme.cursor_text.or_else(|| (contrast(th.text, th.cursor) < 3.0).then_some(th.bg));
     th.cursor_frame = s.cursor_frame;
     OWN_TYPES.with(|t| {
         *t.borrow_mut() = s.file_type_colors.iter().filter_map(|f| Some((f.extension_list(), parse_hex(&f.color)?))).filter(|(e, _)| !e.is_empty()).collect();
     });
-    th.stripe = s.striped_rows.then(|| {
-        s.custom_colors
-            .get("stripe")
-            .and_then(|v| parse_hex(v))
-            .unwrap_or_else(|| th.text.gamma_multiply(stripe_percent(s, th.light) / 100.0))
-    });
+    th.stripe = s.striped_rows.then(|| scheme.stripe.unwrap_or_else(|| th.text.gamma_multiply(stripe_percent(s, th.light) / 100.0)));
     CURRENT.with(|x| x.set(th));
 
     let mut v = if th.light { egui::Visuals::light() } else { egui::Visuals::dark() };
@@ -284,7 +244,7 @@ pub(crate) fn apply_fonts(ctx: &egui::Context, ui_font: FontChoice, mono_font: F
         if name.is_empty() {
             continue;
         }
-        if let Some(fd) = load_family(name, weight) {
+        if let Some(fd) = read_font(name, weight) {
             fonts.font_data.insert(slot.into(), Arc::new(fd));
             fonts.families.entry(family).or_default().insert(0, slot.into());
         }
@@ -312,13 +272,144 @@ pub fn icon_font(ctx: &egui::Context, size: f32) -> Option<FontId> {
     ctx.fonts(|f| f.families().contains(&family)).then(|| FontId::new(size, family))
 }
 
-fn db() -> &'static fontdb::Database {
-    static DB: OnceLock<fontdb::Database> = OnceLock::new();
-    DB.get_or_init(|| {
-        let mut d = fontdb::Database::new();
-        d.load_system_fonts();
-        d
-    })
+/// One installed font face: what's needed to pick it and load it.
+#[derive(Clone, Debug, PartialEq)]
+struct Face {
+    families: Vec<String>,
+    /// 100–900 (CSS weights); for a variable font, its lightest and heaviest.
+    weight: (u16, u16),
+    /// Whether it has a weight axis, when known without reading the file
+    /// (fontconfig says; the full scan doesn't).
+    variable: Option<bool>,
+    upright: bool,
+    normal_width: bool,
+    mono: bool,
+    file: PathBuf,
+    index: u32,
+}
+
+/// The fonts installed on this computer. On Linux, from fontconfig's cache
+/// (`fc-list`), which takes a few milliseconds; a scan of the font files
+/// themselves (the fallback) opens every one of them, which took seconds at
+/// start when they weren't in memory (some 800 MB of fonts on a desktop).
+fn faces() -> &'static [Face] {
+    static FACES: OnceLock<Vec<Face>> = OnceLock::new();
+    FACES.get_or_init(|| fc_faces().filter(|f| !f.is_empty()).unwrap_or_else(scanned_faces))
+}
+
+/// The settings' fonts, read ahead by `warm_up` for the first `apply_fonts`.
+static PRELOADED: OnceLock<std::sync::Mutex<Vec<Preloaded>>> = OnceLock::new();
+/// A font read ahead: (family, weight) and its data.
+type Preloaded = ((String, u16), egui::FontData);
+static WARMING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Finds the fonts and reads the ones the settings ask for, and the fallbacks,
+/// on threads of their own while the window opens.
+pub fn warm_up() {
+    WARMING.store(true, std::sync::atomic::Ordering::Relaxed);
+    std::thread::spawn(|| {
+        let (s, _) = Settings::load();
+        let mut got = Vec::new();
+        for (name, weight) in [(s.ui_font, s.ui_font_weight), (s.mono_font, s.mono_font_weight)] {
+            if let Some(fd) = (!name.is_empty()).then(|| load_family(&name, weight)).flatten() {
+                got.push(((name, weight), fd));
+            }
+        }
+        let _ = PRELOADED.set(std::sync::Mutex::new(got));
+    });
+    std::thread::spawn(|| {
+        let _ = fallback_fonts();
+    });
+}
+
+/// A font `warm_up` has read already (waiting for it if it's still at it), or
+/// read now.
+fn read_font(name: &str, weight: u16) -> Option<egui::FontData> {
+    if WARMING.load(std::sync::atomic::Ordering::Relaxed) {
+        let mut pre = PRELOADED.wait().lock().unwrap();
+        if let Some(i) = pre.iter().position(|((n, w), _)| *n == name && *w == weight) {
+            return Some(pre.swap_remove(i).1);
+        }
+    }
+    load_family(name, weight)
+}
+
+const FC_FORMAT: &str = "%{family}\t%{weight}\t%{slant}\t%{width}\t%{spacing}\t%{variable}\t%{index}\t%{file}\n";
+
+fn fc_faces() -> Option<Vec<Face>> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let out = std::process::Command::new("fc-list").args(["-f", FC_FORMAT]).stderr(std::process::Stdio::null()).output().ok()?;
+    out.status.success().then(|| parse_fc_list(&String::from_utf8_lossy(&out.stdout)))
+}
+
+/// `fc-list` lines (see `FC_FORMAT`) as faces. A variable font's named
+/// instances ("SF Pro Semibold") come as faces of their own, with the
+/// instance in the index's upper bits; the font itself covers them.
+fn parse_fc_list(text: &str) -> Vec<Face> {
+    // fontconfig's weights, and the CSS ones they stand for.
+    const WEIGHTS: [(f32, f32); 12] = [(0.0, 100.0), (40.0, 200.0), (50.0, 300.0), (55.0, 350.0), (75.0, 380.0), (80.0, 400.0), (100.0, 500.0), (180.0, 600.0), (200.0, 700.0), (205.0, 800.0), (210.0, 900.0), (215.0, 1000.0)];
+    let css = |fc: f32| -> u16 {
+        let i = WEIGHTS.iter().position(|w| w.0 >= fc).unwrap_or(WEIGHTS.len() - 1);
+        if i == 0 || WEIGHTS[i].0 <= fc {
+            return WEIGHTS[i].1.min(900.0) as u16;
+        }
+        let ((a, x), (b, y)) = (WEIGHTS[i - 1], WEIGHTS[i]);
+        (x + (fc - a) / (b - a) * (y - x)).round().min(900.0) as u16
+    };
+    // "80", or "[0 215]" for a range.
+    let range = |v: &str| -> Option<(f32, f32)> {
+        let v = v.trim().trim_start_matches('[').trim_end_matches(']');
+        let mut it = v.split_whitespace().map(|n| n.parse::<f32>());
+        let lo = it.next()?.ok()?;
+        Some((lo, it.next().and_then(Result::ok).unwrap_or(lo)))
+    };
+    let mut faces = Vec::new();
+    for line in text.lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        let [families, weight, slant, width, spacing, variable, index, file] = f[..] else { continue };
+        let Ok(index) = index.trim().parse::<u32>() else { continue };
+        // Named instances of a variable font, and old bitmap fonts egui can't draw.
+        let outline = std::path::Path::new(file).extension().is_some_and(|e| ["ttf", "otf", "ttc", "otc"].contains(&e.to_string_lossy().to_lowercase().as_str()));
+        if index >= 1 << 16 || !outline {
+            continue;
+        }
+        let (Some((w0, w1)), Some((n0, n1))) = (range(weight), range(width)) else { continue };
+        faces.push(Face {
+            families: families.split(',').map(str::to_string).filter(|n| !n.is_empty()).collect(),
+            weight: (css(w0), css(w1)),
+            variable: Some(variable.trim() == "True"),
+            upright: range(slant).is_none_or(|s| s.0 == 0.0),
+            normal_width: n0 <= 100.0 && n1 >= 100.0,
+            mono: range(spacing).is_some_and(|s| s.0 >= 100.0),
+            file: PathBuf::from(file),
+            index,
+        });
+    }
+    faces
+}
+
+/// Every font file opened and looked at: the way on Windows and macOS, and
+/// wherever `fc-list` isn't there.
+fn scanned_faces() -> Vec<Face> {
+    let mut db = fontdb::Database::new();
+    db.load_system_fonts();
+    db.faces()
+        .filter_map(|f| {
+            let (fontdb::Source::File(file) | fontdb::Source::SharedFile(file, _)) = &f.source else { return None };
+            Some(Face {
+                families: f.families.iter().map(|(n, _)| n.clone()).collect(),
+                weight: (f.weight.0, f.weight.0),
+                variable: None,
+                upright: f.style == fontdb::Style::Normal,
+                normal_width: f.stretch == fontdb::Stretch::Normal,
+                mono: f.monospaced,
+                file: file.clone(),
+                index: f.index,
+            })
+        })
+        .collect()
 }
 
 /// Font families installed on this computer (only monospaced ones with `mono_only`).
@@ -326,11 +417,7 @@ pub fn font_families(mono_only: bool) -> &'static [String] {
     static ALL: OnceLock<Vec<String>> = OnceLock::new();
     static MONO: OnceLock<Vec<String>> = OnceLock::new();
     let build = |mono: bool| {
-        let mut v: Vec<String> = db()
-            .faces()
-            .filter(|f| !mono || f.monospaced)
-            .filter_map(|f| f.families.first().map(|(n, _)| n.clone()))
-            .collect();
+        let mut v: Vec<String> = faces().iter().filter(|f| !mono || f.mono).filter_map(|f| f.families.first().cloned()).collect();
         v.sort_by_key(|a| a.to_lowercase());
         v.dedup();
         v
@@ -343,8 +430,7 @@ pub fn font_families(mono_only: bool) -> &'static [String] {
 }
 
 /// The weights (100–900) installed for a font family, upright normal-width faces
-/// only, lightest first. A variable font shows as one weight: egui can't pick others from it.
-/// A variable font offers every hundred within its weight axis.
+/// only, lightest first. A variable font offers every hundred within its weight axis.
 pub fn font_weights(name: &str) -> Vec<u16> {
     // Asked every frame while Appearance is open, and reading a font isn't free.
     static CACHE: OnceLock<std::sync::Mutex<HashMap<String, Vec<u16>>>> = OnceLock::new();
@@ -353,11 +439,13 @@ pub fn font_weights(name: &str) -> Vec<u16> {
         return v.clone();
     }
     let mut v: Vec<u16> = Vec::new();
-    for f in db().faces() {
-        if f.style != fontdb::Style::Normal || f.stretch != fontdb::Stretch::Normal || !f.families.iter().any(|(n, _)| n == name) {
-            continue;
-        }
-        match weight_axis(f.id) {
+    for f in faces().iter().filter(|f| f.upright && f.normal_width && f.families.iter().any(|n| n == name)) {
+        let axis = match f.variable {
+            Some(false) => None,
+            Some(true) => Some((f32::from(f.weight.0), f32::from(f.weight.1))),
+            None => std::fs::read(&f.file).ok().and_then(|data| weight_axis(&data, f.index)),
+        };
+        match axis {
             Some((lo, hi)) => v.extend((1..=9).map(|w| w * 100).filter(|w| (lo..=hi).contains(&f32::from(*w)))),
             None => v.push(f.weight.0),
         }
@@ -369,13 +457,11 @@ pub fn font_weights(name: &str) -> Vec<u16> {
 }
 
 /// The lowest and highest weight of a variable font, or None for a fixed one.
-fn weight_axis(id: fontdb::ID) -> Option<(f32, f32)> {
+fn weight_axis(data: &[u8], index: u32) -> Option<(f32, f32)> {
     use skrifa::MetadataProvider;
-    db().with_face_data(id, |data, index| {
-        let font = skrifa::FontRef::from_index(data, index).ok()?;
-        let axis = font.axes().iter().find(|a| a.tag() == skrifa::Tag::new(b"wght"))?;
-        Some((axis.min_value(), axis.max_value()))
-    })?
+    let font = skrifa::FontRef::from_index(data, index).ok()?;
+    let axis = font.axes().iter().find(|a| a.tag() == skrifa::Tag::new(b"wght"))?;
+    Some((axis.min_value(), axis.max_value()))
 }
 
 /// "Bold" for 700, and so on.
@@ -440,20 +526,20 @@ fn fallback_fonts() -> &'static [(String, Arc<egui::FontData>)] {
 }
 
 fn has_family(name: &str) -> bool {
-    db().faces().any(|f| f.families.iter().any(|(n, _)| n == name))
+    faces().iter().any(|f| f.families.iter().any(|n| n == name))
 }
 
-/// For a variable font, the weight is set on its axis instead (in the font data's tweak).
+/// The font file for a family, as close to `weight` as it comes (upright,
+/// normal width when there is one). For a variable font, the weight is set on
+/// its axis instead (in the font data's tweak).
 fn load_family(name: &str, weight: u16) -> Option<egui::FontData> {
-    let families = [fontdb::Family::Name(name)];
-    let q = fontdb::Query { families: &families, weight: fontdb::Weight(weight), ..Default::default() };
-    let id = db().query(&q)?;
-    let mut fd = db().with_face_data(id, |data, index| {
-        let mut fd = egui::FontData::from_owned(data.to_vec());
-        fd.index = index;
-        fd
-    })?;
-    if let Some((lo, hi)) = weight_axis(id) {
+    let off = |f: &Face| if (f.weight.0..=f.weight.1).contains(&weight) { 0 } else { f.weight.0.abs_diff(weight).min(f.weight.1.abs_diff(weight)) };
+    let face = faces().iter().filter(|f| f.families.iter().any(|n| n == name)).min_by_key(|f| (!f.upright, !f.normal_width, off(f)))?;
+    let data = std::fs::read(&face.file).ok()?;
+    let axis = weight_axis(&data, face.index);
+    let mut fd = egui::FontData::from_owned(data);
+    fd.index = face.index;
+    if let Some((lo, hi)) = axis {
         fd.tweak.coords = egui::epaint::text::VariationCoords::new([("wght", f32::from(weight).clamp(lo, hi))]);
     }
     Some(fd)
@@ -477,10 +563,44 @@ mod tests {
         }
     }
 
+    /// fontconfig's list of fonts, as `fc-list` gives it, read into faces.
+    #[test]
+    fn reading_fc_list() {
+        let text = "SF Pro\t[0 215]\t0\t[30 150]\t\tTrue\t0\t/f/SF_Pro.ttf\n\
+            SF Pro\t132\t0\t60\t\tFalse\t917504\t/f/SF_Pro.ttf\n\
+            SF Mono\t200\t100\t100\t100\tFalse\t0\t/f/SF_Mono_BoldItalic.otf\n\
+            Noto Sans CJK JP,Noto Sans CJK JP Medium\t100\t0\t100\t\tFalse\t2\t/f/NotoSansCJK-Medium.ttc\n\
+            Misc Fixed\t80\t0\t100\t110\tFalse\t0\t/f/misc/6x13.pcf.gz\n\
+            broken line\n";
+        let faces = parse_fc_list(text);
+        let face = |file: &str, families: &[&str], weight, variable, upright, mono, index| Face {
+            families: families.iter().map(|f| f.to_string()).collect(),
+            weight,
+            variable: Some(variable),
+            upright,
+            normal_width: true,
+            mono,
+            file: PathBuf::from(file),
+            index,
+        };
+        assert_eq!(
+            faces,
+            [
+                // A variable font: every weight from thin to black (its named
+                // instances, like the second line, aren't faces of their own;
+                // nor are bitmap fonts, which egui can't draw).
+                face("/f/SF_Pro.ttf", &["SF Pro"], (100, 900), true, true, false, 0),
+                face("/f/SF_Mono_BoldItalic.otf", &["SF Mono"], (700, 700), false, false, true, 0),
+                face("/f/NotoSansCJK-Medium.ttc", &["Noto Sans CJK JP", "Noto Sans CJK JP Medium"], (500, 500), false, true, false, 2),
+            ]
+        );
+    }
+
     #[test]
     fn variable_fonts_have_weights() {
         // Any installed font with a weight axis will do; a bare CI machine may have none.
-        let Some(name) = db().faces().find(|f| weight_axis(f.id).is_some_and(|(lo, hi)| lo <= 400.0 && hi >= 700.0)).and_then(|f| f.families.first()).map(|(n, _)| n.clone()) else {
+        let axis = |f: &Face| std::fs::read(&f.file).ok().and_then(|d| weight_axis(&d, f.index));
+        let Some(name) = faces().iter().filter(|f| f.variable != Some(false)).find(|f| axis(f).is_some_and(|(lo, hi)| lo <= 400.0 && hi >= 700.0)).and_then(|f| f.families.first()).cloned() else {
             return;
         };
         let weights = font_weights(&name);

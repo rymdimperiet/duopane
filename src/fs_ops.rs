@@ -768,6 +768,7 @@ fn copy_tree(src: &Path, dst: &Path, ctx: &mut Ctx, placed: bool) {
     } else if ft.is_dir() {
         if !dst.exists() {
             // Private while it fills up; its own permissions come at the end.
+            #[cfg_attr(not(unix), allow(unused_mut))]
             let mut b = fs::DirBuilder::new();
             #[cfg(unix)]
             std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
@@ -1513,6 +1514,7 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_new_link_never_replaces_anything() {
         let dir = fresh("links");

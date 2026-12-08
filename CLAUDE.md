@@ -32,7 +32,8 @@ results shown as one), `search.rs` + `search_ui.rs` (Find files), `quickview.rs`
 `thumb_cache.rs` (shared thumbnails), `filemanager1.rs` ("Show in folder" over
 D-Bus), `crash.rs` (crash.log), `settings.rs`, `state.rs`
 (open folders, stack, visited folders: what's remembered rather than chosen),
-`shared_file.rs` (how both are written), `theme.rs`.
+`shared_file.rs` (how both are written), `theme.rs` (colours and fonts),
+`schemes.rs` (colour schemes, as the files in `themes/` and the user's own).
 
 ## Rules that protect user data
 
