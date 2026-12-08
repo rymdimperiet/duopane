@@ -117,22 +117,50 @@ pub struct Pane {
     pub results: Option<Arc<ResultSet>>,
     /// What the selected folders hold, counted in the background for the footer.
     folder_sizes: FolderSizes,
+    /// Free and total space on this folder's drive, for the footer.
+    disk: DiskSpace,
 }
+
+/// Free and total space on a drive, asked on another thread (a dead network
+/// mount can make the asking hang) and again every few seconds.
+#[derive(Default)]
+struct DiskSpace {
+    /// The folder the last answer is about, and the answer.
+    path: PathBuf,
+    value: Option<Space>,
+    asking: Option<mpsc::Receiver<(PathBuf, Option<Space>)>>,
+    asked: Option<Instant>,
+}
+
+/// Free and total bytes.
+type Space = (u64, u64);
+
+/// How often the footer's free space is looked up again.
+const DISK_SPACE_EVERY: Duration = Duration::from_secs(5);
 
 /// Sizes of folders (everything inside them), counted on other threads.
 struct FolderSizes {
     known: HashMap<PathBuf, u64>,
     counting: HashSet<PathBuf>,
+    /// Alt+Shift+Enter: count every folder shown, not just the selected ones
+    /// (again after each reload, so the sizes don't go stale).
+    all: bool,
     tx: mpsc::Sender<(PathBuf, u64)>,
     rx: mpsc::Receiver<(PathBuf, u64)>,
     /// Set when the pane shows other contents: the counts under way stop.
     stop: Arc<AtomicBool>,
 }
 
+impl FolderSizes {
+    fn with(all: bool, known: HashMap<PathBuf, u64>) -> FolderSizes {
+        let (tx, rx) = mpsc::channel();
+        FolderSizes { known, counting: HashSet::new(), all, tx, rx, stop: Arc::new(AtomicBool::new(false)) }
+    }
+}
+
 impl Default for FolderSizes {
     fn default() -> Self {
-        let (tx, rx) = mpsc::channel();
-        FolderSizes { known: HashMap::new(), counting: HashSet::new(), tx, rx, stop: Arc::new(AtomicBool::new(false)) }
+        FolderSizes::with(false, HashMap::new())
     }
 }
 
@@ -148,13 +176,39 @@ pub struct ResultSet {
     pub query: String,
     pub root: PathBuf,
     pub paths: Vec<PathBuf>,
+    /// Flat view (Ctrl+Shift+B): every file below `root`, found again on each read.
+    pub flat: bool,
+    /// The flat view stopped at [`FLAT_LIMIT`] files.
+    pub cut: bool,
 }
+
+/// Flat view lists at most this many files: below / or a big home it would
+/// otherwise take minutes and more memory than it's worth.
+pub const FLAT_LIMIT: usize = 200_000;
 
 /// A folder (or a folder inside an archive) as read from disk, on any thread.
 enum Fetched {
     Dir { all: Vec<Entry>, mtime: Option<SystemTime> },
     Results { all: Vec<Entry>, set: Arc<ResultSet> },
     Archive { all: Vec<Entry>, state: ArchiveState },
+}
+
+impl Fetched {
+    fn all_mut(&mut self) -> &mut Vec<Entry> {
+        match self {
+            Fetched::Dir { all, .. } | Fetched::Results { all, .. } | Fetched::Archive { all, .. } => all,
+        }
+    }
+}
+
+/// Puts entries in name order (see `natural_cmp`), the order `apply_view`
+/// builds every other one on. Done on the reading thread, as it takes a while
+/// for a big flat view.
+fn sort_by_name(all: &mut Vec<Entry>) {
+    let lang = collation();
+    let mut keyed: Vec<(NameKey, Entry)> = std::mem::take(all).into_iter().map(|e| (NameKey::new(&e.name, lang), e)).collect();
+    keyed.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.name.cmp(&b.1.name)));
+    *all = keyed.into_iter().map(|(_, e)| e).collect();
 }
 
 /// What to do once a folder has been read.
@@ -172,6 +226,17 @@ struct Loading {
     rx: mpsc::Receiver<Result<Fetched, String>>,
     then: After,
     since: Instant,
+    /// Tells the reading thread to give up (a flat view can take a while)
+    /// once the read is no longer wanted.
+    _stop: StopOnDrop,
+}
+
+struct StopOnDrop(Arc<AtomicBool>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, AtomicOrdering::Relaxed);
+    }
 }
 
 impl Pane {
@@ -207,6 +272,7 @@ impl Pane {
             load_wait: LOAD_WAIT,
             probe: None,
             folder_sizes: FolderSizes::default(),
+            disk: DiskSpace::default(),
             results: None,
         };
         let fallbacks = [
@@ -236,16 +302,22 @@ impl Pane {
         let cache = self.archive.as_ref().map(|a| (a.file.clone(), a.mtime, a.index.clone()));
         let (tx, rx) = mpsc::channel();
         let p = path.to_path_buf();
+        let stop = Arc::new(AtomicBool::new(false));
+        let (stop2, hidden) = (stop.clone(), self.show_hidden);
         std::thread::spawn(move || {
-            let _ = tx.send(match results {
-                Some(set) => Ok(fetch_results(set)),
+            let fetched = match results {
+                Some(set) => Ok(fetch_results(set, hidden, &stop2)),
                 None => fetch(&p, cache),
-            });
+            };
+            let _ = tx.send(fetched.map(|mut f| {
+                sort_by_name(f.all_mut());
+                f
+            }));
         });
         match rx.recv_timeout(self.load_wait) {
             Ok(r) => self.complete(path, then, r).map(|_| ()),
             Err(_) => {
-                self.loading = Some(Loading { path: path.to_path_buf(), rx, then, since: Instant::now() });
+                self.loading = Some(Loading { path: path.to_path_buf(), rx, then, since: Instant::now(), _stop: StopOnDrop(stop) });
                 Ok(())
             }
         }
@@ -276,6 +348,12 @@ impl Pane {
 
     pub fn is_loading(&self) -> bool {
         self.loading.is_some()
+    }
+
+    /// Esc while a slow read is under way: give it up and stay where we are.
+    /// Returns whether there was one.
+    pub fn stop_loading(&mut self) -> bool {
+        self.loading.take().is_some()
     }
 
     /// Shows a finished read, or handles its failure. Returns whether the pane moved.
@@ -329,8 +407,10 @@ impl Pane {
             }
         }
         self.error = None;
-        // Sizes counted before may be out of date now.
-        self.folder_sizes = FolderSizes::default();
+        // Sizes counted before may be out of date now; counting every folder
+        // goes on (from scratch) when the same folder is read again.
+        let recount = self.folder_sizes.all && matches!(then, After::Reload { gone: None });
+        self.folder_sizes = FolderSizes::with(recount, HashMap::new());
         self.apply_view();
         let moved = match then {
             After::Navigate { old } => {
@@ -392,31 +472,40 @@ impl Pane {
     pub fn apply_view(&mut self) {
         let keep = self.entries.get(self.cursor).map(|e| e.name.clone());
         let show_hidden = self.show_hidden;
-        let mut entries: Vec<Entry> = self
+        let (key, asc, then) = (self.sort, self.ascending, self.then);
+        let by_type = key == SortKey::Extension || then.is_some_and(|(k, _)| k == SortKey::Extension);
+        // `all` is in name order already (sorted once, when it was read), so an
+        // entry's place there is its name order: comparing names is comparing
+        // numbers. With a flat view's 200 000 files that's a blink, not seconds.
+        let mut keyed: Vec<(usize, &Entry, String)> = self
             .all
             .iter()
-            .filter(|e| show_hidden || !e.is_hidden())
-            .filter(|e| filter_matches(&self.filter, &e.name))
-            .cloned()
+            .enumerate()
+            .filter(|(_, e)| show_hidden || !e.is_hidden())
+            .filter(|(_, e)| filter_matches(&self.filter, &e.name))
+            .map(|(i, e)| (i, e, if by_type { e.extension() } else { String::new() }))
             .collect();
-        let (key, asc, then) = (self.sort, self.ascending, self.then);
-        let by = |key: SortKey, asc: bool, a: &Entry, b: &Entry| {
+        // Folders by what they hold, once that's been counted.
+        let known = &self.folder_sizes.known;
+        let size = |e: &Entry| if e.is_dir { known.get(&e.path).copied().unwrap_or(0) } else { e.size };
+        let by = |key: SortKey, asc: bool, a: &(usize, &Entry, String), b: &(usize, &Entry, String)| {
             let ord = match key {
-                SortKey::Name => natural_cmp(&a.name, &b.name),
-                SortKey::Size => a.size.cmp(&b.size),
-                SortKey::Modified => a.modified.cmp(&b.modified),
-                SortKey::Extension => a.extension().cmp(&b.extension()),
+                SortKey::Name => a.0.cmp(&b.0),
+                SortKey::Size => size(a.1).cmp(&size(b.1)),
+                SortKey::Modified => a.1.modified.cmp(&b.1.modified),
+                SortKey::Extension => a.2.cmp(&b.2),
             };
             if asc { ord } else { ord.reverse() }
         };
-        entries.sort_by(|a, b| {
+        keyed.sort_unstable_by(|a, b| {
             // Folders always come first.
-            b.is_dir
-                .cmp(&a.is_dir)
+            b.1.is_dir
+                .cmp(&a.1.is_dir)
                 .then_with(|| by(key, asc, a, b))
                 .then_with(|| then.map_or(std::cmp::Ordering::Equal, |(k, up)| by(k, up, a, b)))
                 .then_with(|| by(SortKey::Name, asc, a, b))
         });
+        let mut entries: Vec<Entry> = keyed.into_iter().map(|(_, e, _)| e.clone()).collect();
         // In search results, ".." leads back to the folder that was searched.
         let up = if self.results.is_some() { Some(self.path.as_path()) } else { self.path.parent() };
         if self.show_dotdot {
@@ -482,10 +571,20 @@ impl Pane {
         self.scroll_to_cursor = true;
     }
 
+    /// The "Sort names" setting changed: names go in the new order.
+    pub fn resort_names(&mut self) {
+        sort_by_name(&mut self.all);
+        self.apply_view();
+    }
+
     pub fn set_show_hidden(&mut self, show: bool) {
         self.show_hidden = show;
         self.apply_view();
         self.scroll_to_cursor = true;
+        // A flat view skips hidden folders on its way down: look again.
+        if self.results.as_ref().is_some_and(|r| r.flat) {
+            self.reload();
+        }
     }
 
     /// Opens another folder, remembering where we came from.
@@ -535,6 +634,19 @@ impl Pane {
         self.start_load_as(&root, After::Navigate { old }, Some(Arc::new(set)))
     }
 
+    /// Flat view (Ctrl+Shift+B): every file below this folder in one list,
+    /// named by its path from here. Again goes back to the folder.
+    pub fn toggle_flat(&mut self) -> Result<(), String> {
+        match &self.results {
+            Some(r) if r.flat => self.go_up(),
+            // From search results: everything below the folder that was searched.
+            _ => {
+                let root = self.path.clone();
+                self.show_results(ResultSet { query: String::new(), root, paths: Vec::new(), flat: true, cut: false })
+            }
+        }
+    }
+
     /// Something was renamed: search results follow it (and anything inside it).
     pub fn renamed(&mut self, from: &Path, to: &Path) {
         let Some(set) = &self.results else { return };
@@ -547,7 +659,7 @@ impl Pane {
                 Err(_) => p.clone(),
             })
             .collect();
-        self.results = Some(Arc::new(ResultSet { query: set.query.clone(), root: set.root.clone(), paths }));
+        self.results = Some(Arc::new(ResultSet { query: set.query.clone(), root: set.root.clone(), paths, flat: set.flat, cut: set.cut }));
     }
 
     pub fn go_up(&mut self) -> Result<(), String> {
@@ -873,14 +985,24 @@ impl Pane {
     /// folders that aren't yet. Called each frame the footer is drawn.
     pub fn count_folders(&mut self) {
         let fs_ = &mut self.folder_sizes;
+        let mut arrived = false;
         while let Ok((p, n)) = fs_.rx.try_recv() {
             fs_.counting.remove(&p);
             fs_.known.insert(p, n);
+            arrived = true;
         }
+        // Sorted by size: the folders take their places once all are counted
+        // (not as each arrives, which would shuffle the list under the cursor).
+        let by_size = self.sort == SortKey::Size || self.then.is_some_and(|(k, _)| k == SortKey::Size);
+        if arrived && fs_.counting.is_empty() && by_size {
+            self.apply_view();
+        }
+        let fs_ = &mut self.folder_sizes;
+        let all = fs_.all;
         let new: Vec<PathBuf> = self
             .entries
             .iter()
-            .filter(|e| e.is_dir && !e.is_up() && self.selected.contains(&e.name))
+            .filter(|e| e.is_dir && !e.is_up() && (all || self.selected.contains(&e.name)))
             .map(|e| e.path.clone())
             .filter(|p| !fs_.known.contains_key(p) && !fs_.counting.contains(p))
             .collect();
@@ -910,6 +1032,71 @@ impl Pane {
     /// Whether folder sizes are being counted (to keep the window updating).
     pub fn counting_folders(&self) -> bool {
         !self.folder_sizes.counting.is_empty()
+    }
+
+    /// Free and total bytes on this folder's drive, once known (None where
+    /// it can't be told, or while it's first being asked).
+    pub fn disk_space(&mut self, ctx: &eframe::egui::Context) -> Option<(u64, u64)> {
+        let dir = self.real_dir();
+        let d = &mut self.disk;
+        if let Some(rx) = &d.asking {
+            match rx.try_recv() {
+                Ok((p, v)) => {
+                    (d.path, d.value) = (p, v);
+                    d.asking = None;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => d.asking = None,
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        let stale = d.path != dir || d.asked.is_none_or(|t| t.elapsed() >= DISK_SPACE_EVERY);
+        if d.asking.is_none() && stale {
+            let (tx, rx) = mpsc::channel();
+            let ctx = ctx.clone();
+            let p = dir.clone();
+            std::thread::spawn(move || {
+                let v = crate::places::space(&p);
+                let _ = tx.send((p, v));
+                ctx.request_repaint();
+            });
+            d.asking = Some(rx);
+            d.asked = Some(Instant::now());
+        }
+        // Another folder's answer may be about another drive: none until it's in.
+        if d.path == dir { d.value } else { None }
+    }
+
+    /// Alt+Shift+Enter: counts what every folder here holds, afresh.
+    pub fn count_all_folders(&mut self) {
+        self.stop_counting();
+        self.folder_sizes = FolderSizes::with(true, HashMap::new());
+        self.count_folders();
+    }
+
+    /// Esc while every folder is being counted: stops, keeping the sizes
+    /// found so far. Returns whether there was such a count.
+    pub fn stop_counting(&mut self) -> bool {
+        let fs_ = &mut self.folder_sizes;
+        if !fs_.all || fs_.counting.is_empty() {
+            return false;
+        }
+        fs_.stop.store(true, AtomicOrdering::Relaxed);
+        let known = std::mem::take(&mut fs_.known);
+        self.folder_sizes = FolderSizes::with(false, known);
+        true
+    }
+
+    /// How many folders are left to count, while every folder is being counted.
+    pub fn counting_all_left(&self) -> Option<usize> {
+        let fs_ = &self.folder_sizes;
+        (fs_.all && !fs_.counting.is_empty()).then_some(fs_.counting.len())
+    }
+
+    /// What a folder holds, once counted; None while it's being counted, or
+    /// if it isn't. The bool says whether it's being counted.
+    pub fn folder_size(&self, p: &Path) -> (Option<u64>, bool) {
+        let fs_ = &self.folder_sizes;
+        (fs_.known.get(p).copied(), fs_.counting.contains(p))
     }
 }
 
@@ -1067,7 +1254,13 @@ fn fetch(path: &Path, cache: IndexCache) -> Result<Fetched, String> {
 /// Search results as entries: named by their path below the searched folder, so
 /// files with the same name in different folders stay apart. Ones that no longer
 /// exist are left out.
-fn fetch_results(set: Arc<ResultSet>) -> Fetched {
+fn fetch_results(set: Arc<ResultSet>, show_hidden: bool, stop: &AtomicBool) -> Fetched {
+    let set = if set.flat {
+        let (paths, cut) = walk_flat(&set.root, show_hidden, stop);
+        Arc::new(ResultSet { query: set.query.clone(), root: set.root.clone(), paths, flat: true, cut })
+    } else {
+        set
+    };
     let all = set
         .paths
         .iter()
@@ -1088,6 +1281,44 @@ fn fetch_results(set: Arc<ResultSet>) -> Fetched {
         })
         .collect();
     Fetched::Results { all, set }
+}
+
+/// Every file below `root` (links to files too, but no folders), for flat
+/// view. Links to folders aren't followed and other drives mounted below
+/// aren't entered, so it can't loop or wander off over the network. Returns
+/// whether it stopped at [`FLAT_LIMIT`].
+fn walk_flat(root: &Path, show_hidden: bool, stop: &AtomicBool) -> (Vec<PathBuf>, bool) {
+    #[cfg(unix)]
+    let device = |p: &Path| fs::symlink_metadata(p).ok().map(|m| std::os::unix::fs::MetadataExt::dev(&m));
+    #[cfg(not(unix))]
+    let device = |_: &Path| Some(0u64);
+    let home = device(root);
+    let mut out = Vec::new();
+    let mut todo = vec![root.to_path_buf()];
+    while let Some(dir) = todo.pop() {
+        let Ok(rd) = fs::read_dir(&dir) else { continue };
+        for e in rd.flatten() {
+            if stop.load(AtomicOrdering::Relaxed) {
+                return (out, false);
+            }
+            if !show_hidden && e.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            let Ok(ft) = e.file_type() else { continue };
+            let p = e.path();
+            if ft.is_dir() {
+                if device(&p) == home {
+                    todo.push(p);
+                }
+            } else if !(ft.is_symlink() && p.is_dir()) {
+                out.push(p);
+                if out.len() >= FLAT_LIMIT {
+                    return (out, true);
+                }
+            }
+        }
+    }
+    (out, false)
 }
 
 /// Lists a folder inside an archive, like a normal folder.
@@ -1185,9 +1416,24 @@ pub(crate) fn is_executable(m: &fs::Metadata) -> bool {
 /// the order is always the same.
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     let lang = collation();
-    natural(&sort_key(a, lang), &sort_key(b, lang))
-        .then_with(|| natural(&a.to_lowercase().chars().collect::<Vec<_>>(), &b.to_lowercase().chars().collect::<Vec<_>>()))
-        .then_with(|| a.cmp(b))
+    NameKey::new(a, lang).cmp(&NameKey::new(b, lang)).then_with(|| a.cmp(b))
+}
+
+/// What a name sorts by (see `natural_cmp`), made once so a long list can be
+/// sorted without making it again for every comparison.
+struct NameKey {
+    key: Vec<char>,
+    lower: Vec<char>,
+}
+
+impl NameKey {
+    fn new(name: &str, lang: Collation) -> NameKey {
+        NameKey { key: sort_key(name, lang), lower: name.to_lowercase().chars().collect() }
+    }
+
+    fn cmp(&self, other: &NameKey) -> Ordering {
+        natural(&self.key, &other.key).then_with(|| natural(&self.lower, &other.lower))
+    }
 }
 
 /// How letters beyond A–Z are ordered (the "Sort names" setting).
@@ -1611,6 +1857,78 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Alt+Shift+Enter: every folder's size in the size column, folders in
+    /// size order once all are counted, counted again after a reload, and
+    /// forgotten in another folder.
+    #[test]
+    fn every_folder_counted() {
+        let dir = std::env::temp_dir().join(format!("duopane-allsizes-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for (f, n) in [("big/a", 900), ("big/deep/b", 100), ("small/c", 10), ("middle/d", 400)] {
+            fs::create_dir_all(dir.join(f).parent().unwrap()).unwrap();
+            fs::write(dir.join(f), vec![0u8; n]).unwrap();
+        }
+        fs::write(dir.join("file.txt"), [0u8; 5]).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let mut p = Pane::new(&dir, false, false, SortKey::Size, false);
+        let names = |p: &Pane| p.entries.iter().map(|e| e.name.clone()).collect::<Vec<_>>();
+        let count = |p: &mut Pane| {
+            let t = std::time::Instant::now();
+            p.count_folders();
+            while p.counting_folders() {
+                assert!(t.elapsed() < Duration::from_secs(5), "never finished counting");
+                std::thread::sleep(Duration::from_millis(2));
+                p.count_folders();
+            }
+        };
+        assert_eq!(p.folder_size(&dir.join("big")), (None, false), "nothing counted yet");
+        p.count_all_folders();
+        assert!(p.counting_all_left().is_some());
+        count(&mut p);
+        assert_eq!(p.counting_all_left(), None);
+        assert_eq!(p.folder_size(&dir.join("big")), (Some(1000), false), "everything inside, however deep");
+        assert_eq!(p.folder_size(&dir.join("small")), (Some(10), false));
+        assert_eq!(names(&p), ["big", "middle", "small", "file.txt"], "biggest folder first, folders still before files");
+
+        // After a reload (say a copy into it), every folder is counted again.
+        fs::write(dir.join("small/e"), vec![0u8; 5000]).unwrap();
+        p.reload();
+        if p.is_loading() {
+            let _ = settle(&mut p);
+        }
+        count(&mut p);
+        assert_eq!(p.folder_size(&dir.join("small")), (Some(5010), false));
+        assert_eq!(names(&p)[0], "small", "and sorted again");
+
+        // Esc with nothing being counted does nothing (it's left for clearing the selection).
+        assert!(!p.stop_counting());
+        // Somewhere else, nothing is counted unless asked.
+        p.navigate(&dir.join("big")).unwrap();
+        if p.is_loading() {
+            let _ = settle(&mut p);
+        }
+        p.count_folders();
+        assert_eq!(p.folder_size(&dir.join("big/deep")), (None, false));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stopping_the_count_keeps_what_was_found() {
+        let dir = std::env::temp_dir().join(format!("duopane-stopsizes-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for i in 0..50 {
+            fs::create_dir_all(dir.join(format!("f{i}"))).unwrap();
+        }
+        let mut p = Pane::new(&dir, false, false, SortKey::Name, true);
+        p.count_all_folders();
+        assert!(p.stop_counting(), "Esc stops it");
+        assert_eq!(p.counting_all_left(), None);
+        assert!(!p.counting_folders());
+        p.count_folders();
+        assert!(!p.counting_folders(), "and it stays stopped");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn selected_folders_count_in_the_footer() {
         let dir = std::env::temp_dir().join(format!("duopane-sizes-{}", std::process::id()));
@@ -1757,6 +2075,79 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// Flat view: every file below, named by its path from here; links to
+    /// folders aren't followed; hidden ones come with Ctrl+H; again goes back.
+    #[test]
+    fn flat_view() {
+        let dir = std::env::temp_dir().join(format!("duopane-flat-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("music/old")).unwrap();
+        fs::create_dir_all(dir.join(".cache")).unwrap();
+        fs::create_dir_all(dir.join("empty")).unwrap();
+        fs::write(dir.join("top.txt"), b"1").unwrap();
+        fs::write(dir.join("music/a.flac"), b"22").unwrap();
+        fs::write(dir.join("music/old/b.flac"), b"333").unwrap();
+        fs::write(dir.join(".cache/junk"), b"").unwrap();
+        #[cfg(unix)]
+        {
+            // A link back up would loop forever if it were followed.
+            std::os::unix::fs::symlink(&dir, dir.join("music/loop")).unwrap();
+            std::os::unix::fs::symlink(dir.join("top.txt"), dir.join("music/top-link")).unwrap();
+        }
+        let dir = dir.canonicalize().unwrap();
+        let mut p = Pane::new(&dir, false, false, SortKey::Name, true);
+        let wait = |p: &mut Pane| {
+            let t = Instant::now();
+            while p.is_loading() {
+                p.poll_loading();
+                assert!(t.elapsed() < Duration::from_secs(10));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let names = |p: &Pane| p.entries.iter().map(|e| e.name.clone()).collect::<Vec<_>>();
+        p.toggle_flat().unwrap();
+        wait(&mut p);
+        assert!(p.results.as_ref().is_some_and(|r| r.flat && !r.cut));
+        let mut want = vec!["music/a.flac", "music/old/b.flac", "top.txt"];
+        if cfg!(unix) {
+            want.insert(2, "music/top-link");
+        }
+        assert_eq!(names(&p), want, "files only, by their path from here");
+        assert_eq!(p.entries.iter().find(|e| e.name == "music/old/b.flac").unwrap().size, 3);
+
+        // Sorting works across folders, and a new file shows after a reload.
+        p.set_sort(SortKey::Size);
+        assert_eq!(p.entries.last().unwrap().name, "music/old/b.flac", "biggest last");
+        fs::write(dir.join("music/new.flac"), b"4444").unwrap();
+        p.reload();
+        wait(&mut p);
+        assert!(names(&p).contains(&"music/new.flac".to_string()));
+
+        // Hidden folders are looked inside once they're shown.
+        p.set_show_hidden(true);
+        wait(&mut p);
+        assert!(names(&p).contains(&".cache/junk".to_string()));
+
+        // Again: back to the folder itself.
+        p.toggle_flat().unwrap();
+        wait(&mut p);
+        assert!(p.results.is_none());
+        assert_eq!(p.path, dir);
+        assert!(names(&p).contains(&"music".to_string()));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_flat_walk_stops_when_asked() {
+        let dir = std::env::temp_dir().join(format!("duopane-flat-stop-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a"), b"").unwrap();
+        let stop = AtomicBool::new(true);
+        assert_eq!(walk_flat(&dir, true, &stop), (vec![], false));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn search_results_as_a_folder() {
         let dir = std::env::temp_dir().join(format!("duopane-results-{}", std::process::id()));
@@ -1767,7 +2158,7 @@ mod tests {
         fs::write(dir.join("b/x.txt"), b"22").unwrap();
         let dir = dir.canonicalize().unwrap();
         let mut p = Pane::new(&dir, false, true, SortKey::Name, true);
-        let set = ResultSet { query: "x".into(), root: dir.clone(), paths: vec![dir.join("a/x.txt"), dir.join("b/x.txt"), dir.join("gone.txt")] };
+        let set = ResultSet { query: "x".into(), root: dir.clone(), paths: vec![dir.join("a/x.txt"), dir.join("b/x.txt"), dir.join("gone.txt")], flat: false, cut: false };
         p.show_results(set).unwrap();
         assert!(p.results.is_some());
         let names: Vec<&str> = p.entries.iter().map(|e| e.name.as_str()).collect();

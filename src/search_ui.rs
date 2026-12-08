@@ -411,6 +411,8 @@ impl SearchDialog {
             query: self.text.trim().to_string(),
             root: s.root.clone(),
             paths: s.hits.iter().map(|h| h.path.clone()).collect(),
+            flat: false,
+            cut: false,
         }))
     }
 }

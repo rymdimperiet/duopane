@@ -242,6 +242,7 @@ font-filter = Filtrera…
 ## Vad kommandona säger (statusraden, frågor)
 
 doing-batch-rename = Namnbyte i grupp
+doing-flat-view = Platt vy
 doing-copy-in-place = Kopiering på plats
 doing-deleting = Radering
 doing-making-file = Att skapa en fil
@@ -300,6 +301,8 @@ clipboard-archive = Filer från ett arkiv kan inte läggas i urklipp än (F5 kop
 nothing-to-paste = Inga filer i urklipp
 clipboard-gone = Filerna i urklipp finns inte längre
 not-bookmarked = Den här mappen är inget bokmärke
+bookmark-added = { $folder } är nu ett bokmärke (Ctrl+B igen tar bort det)
+bookmark-removed = Tog bort bokmärket för { $folder }
 nothing-to-copy = Inget att kopiera här
 move-out-of-archive = Kan inte flytta ut ur ett arkiv (F5 kopierar)
 extract-to = Kopiera { $what } ut ur arkivet till:
@@ -534,6 +537,8 @@ cmd-open-in-left = Öppna i vänster panel
 cmd-open-in-right = Öppna i höger panel
 cmd-mirror = Samma mapp i andra panelen
 cmd-batch-rename = Byt namn i grupp…
+cmd-flat-view = Platt vy: alla filer under den här mappen
+cmd-count-folder-sizes = Räkna mappstorlekar
 cmd-swap-panes = Byt plats på panelerna
 cmd-edit-path = Redigera sökväg…
 cmd-copy-path = Kopiera sökväg
@@ -542,7 +547,7 @@ cmd-clip-cut = Klipp ut filer
 cmd-clip-paste = Klistra in filer
 cmd-drag-out = Dra till ett annat program…
 cmd-open-terminal = Öppna en terminal här
-cmd-add-bookmark = Lägg till mappen som bokmärke
+cmd-add-bookmark = Lägg till mappen som bokmärke (igen: ta bort bokmärket)
 cmd-remove-bookmark = Ta bort bokmärke
 cmd-places-left = Enheter, vänster panel…
 cmd-places-right = Enheter, höger panel…
@@ -626,6 +631,12 @@ folder-empty = Tom mapp
 footer-selected = { $selected } av { $count } markerade, { $size }
 footer-hidden = (dolda filer av: Ctrl+.)
 footer-loading = Läser in { $path }…
+footer-esc-stops = (Esc avbryter)
+footer-counting =
+    Räknar mappstorlekar, { $left ->
+        [one] 1 kvar
+       *[other] { $left } kvar
+    }…
 footer-filter = Filter: { $text }
 footer-esc-shows-all = (Esc visar allt)
 results-title =
@@ -634,6 +645,12 @@ results-title =
        *[other] { $count } objekt
     })
 results-back = Tillbaka (Backsteg)
+flat-title =
+    Alla filer under { $folder } ({ $count ->
+        [one] 1 fil
+       *[other] { $count } filer
+    })
+flat-cut = (stannade vid { $limit } filer)
 bookmarked = Bokmärke
 menu-open = Öppna
 menu-open-inside = Titta inuti

@@ -2,7 +2,7 @@
 
 use crate::app::{Action, App};
 use crate::i18n::tr;
-use crate::pane::{human_size, Pane, SortKey};
+use crate::pane::{human_size, Pane, SortKey, FLAT_LIMIT};
 use crate::settings::ColumnWidths;
 use crate::theme;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Key, Rect, Sense, Stroke};
@@ -473,9 +473,10 @@ fn pane_ui(ui: &mut egui::Ui, pane: &mut Pane, idx: usize, active: bool, keys: b
             format!("{}, {}", tr!("count-folders", count = dirs), tr!("count-files", count = files))
         };
         let hidden = if pane.show_hidden { String::new() } else { format!("   {}", tr!("footer-hidden")) };
-        let (text, hidden) = match pane.loading_path() {
-            Some(p) => (tr!("footer-loading", path = crate::app::tilde(p)), String::new()),
-            None => (text, hidden),
+        let (text, hidden) = match (pane.loading_path(), pane.counting_all_left()) {
+            (Some(p), _) => (format!("{}  {}", tr!("footer-loading", path = crate::app::tilde(p)), tr!("footer-esc-stops")), String::new()),
+            (None, Some(left)) => (format!("{}  {}", tr!("footer-counting", left = left), tr!("footer-esc-stops")), String::new()),
+            (None, None) => (text, hidden),
         };
         // The Ctrl+S filter comes first, with a text cursor while it's being typed.
         let mut x = foot_rect.left() + 10.0;
@@ -491,13 +492,23 @@ fn pane_ui(ui: &mut egui::Ui, pane: &mut Pane, idx: usize, active: bool, keys: b
             x = r.right() + 14.0;
         }
         let hidden = if pane.filter.is_empty() { hidden } else { format!("   {}", tr!("footer-esc-shows-all")) };
-        ui.painter().text(
+        let left = ui.painter().text(
             pos2(x, foot_rect.center().y),
             Align2::LEFT_CENTER,
             format!("{text}{hidden}"),
             small.clone(),
             if sel > 0 { theme::c().selected } else { theme::c().dim },
         );
+        // Free space on this drive at the right, when there's room for it
+        // beside what's at the left (that comes first).
+        if let Some((free, total)) = pane.disk_space(ui.ctx()) {
+            let text = tr!("places-free-of", free = human_size(free), total = human_size(total));
+            let galley = ui.painter().layout_no_wrap(text, small.clone(), theme::c().dim);
+            let at = pos2(foot_rect.right() - 10.0 - galley.size().x, foot_rect.center().y - galley.size().y / 2.0);
+            if at.x > left.right() + 20.0 {
+                ui.painter().galley(at, galley, theme::c().dim);
+            }
+        }
     });
     if resp.response.contains_pointer() && ui.input(|i| i.pointer.any_pressed()) {
         actions.push(Action::Activate(idx));
@@ -569,7 +580,13 @@ fn path_bar(ui: &mut egui::Ui, pane: &mut Pane, idx: usize, active: bool, bookma
     }
     if let Some(r) = &pane.results {
         let n = pane.entries.iter().filter(|e| !e.is_up()).count();
-        let text = egui::RichText::new(format!("🔍  {}", tr!("results-title", text = &r.query, folder = crate::app::tilde(&r.root), count = n)))
+        let title = if r.flat {
+            let all = tr!("flat-title", folder = crate::app::tilde(&r.root), count = n);
+            if r.cut { format!("{all}  {}", tr!("flat-cut", limit = FLAT_LIMIT)) } else { all }
+        } else {
+            format!("🔍  {}", tr!("results-title", text = &r.query, folder = crate::app::tilde(&r.root), count = n))
+        };
+        let text = egui::RichText::new(title)
             .color(if active { theme::c().text } else { theme::c().dim });
         let b = bar.add(egui::Button::new(text).frame(false)).on_hover_text(tr!("results-back"));
         if b.clicked() {
@@ -782,8 +799,18 @@ fn row_ui(
         },
         Some(selected),
     );
-    if !e.is_dir {
-        painter.with_clip_rect(c_size).text(pos2(c_size.right() - 4.0, y), Align2::RIGHT_CENTER, human_size(e.size), small.clone(), dim);
+    let size = if !e.is_dir {
+        Some(human_size(e.size))
+    } else {
+        // Folders once counted (selected, or all with Alt+Shift+Enter).
+        match pane.folder_size(&e.path) {
+            (Some(n), _) => Some(human_size(n)),
+            (None, true) => Some("…".to_string()),
+            (None, false) => None,
+        }
+    };
+    if let Some(s) = size {
+        painter.with_clip_rect(c_size).text(pos2(c_size.right() - 4.0, y), Align2::RIGHT_CENTER, s, small.clone(), dim);
     }
     if let Some(t) = e.modified {
         let dt: chrono::DateTime<chrono::Local> = t.into();
@@ -1218,6 +1245,42 @@ mod tests {
             });
             drag_label(ctx);
         }).drop_without_applying_deltas();
+    }
+
+    /// The footer's right side: free space on the drive, when there's room
+    /// beside the counts at the left (never over them).
+    #[cfg(unix)]
+    #[test]
+    fn footer_shows_free_space_when_theres_room() {
+        let dir = std::env::temp_dir().join(format!("duopane-space-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("a")).unwrap();
+        let mut pane = Pane::new(&dir, false, false, SortKey::Name, true);
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, &crate::settings::Settings::default());
+        // The footer's texts, drawn in a pane `w` wide.
+        let texts = |pane: &mut Pane, w: f32| -> Vec<String> {
+            let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, 400.0))), ..Default::default() };
+            let out = ctx.run_ui(input, |root| {
+                let mut widths = ColumnWidths::default();
+                egui::CentralPanel::default().show(root, |ui| pane_ui(ui, pane, 0, true, true, false, &HashSet::new(), &mut widths, &mut Vec::new()));
+            });
+            let t = out.shapes.iter().filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                _ => None,
+            }).collect();
+            out.drop_without_applying_deltas();
+            t
+        };
+        let free = tr!("places-free-of", free = "", total = "");
+        let shows = |t: &[String]| t.iter().any(|s| free.split_whitespace().all(|w| s.contains(w)) && s.contains('B'));
+        let start = std::time::Instant::now();
+        while !shows(&texts(&mut pane, 700.0)) {
+            assert!(start.elapsed() < Duration::from_secs(5), "free space never showed");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!shows(&texts(&mut pane, 230.0)), "too narrow: the counts come first");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Presses at `from`, moves in steps to `to`, releases there (Shift held when `shift`).

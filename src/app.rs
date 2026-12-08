@@ -846,6 +846,9 @@ impl App {
                 pane.toggle_selected(c);
                 pane.move_cursor(1, false);
             }
+            // A slow read (a big flat view, a sleepy network drive) can be given up.
+            Key::Escape if !shift && pane.stop_loading() => {}
+            Key::Escape if !shift && pane.stop_counting() => {}
             Key::Escape if !shift => {
                 if quick_empty {
                     pane.selected.clear();

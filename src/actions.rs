@@ -286,6 +286,21 @@ impl App {
         false
     }
 
+    /// Ctrl+Shift+B: every file below this folder in one list, or back.
+    pub fn flat_view(&mut self) {
+        if self.refuse_in_archive("doing-flat-view") {
+            return;
+        }
+        let i = self.active;
+        let r = self.panes[i].toggle_flat();
+        self.after_move(i, r);
+    }
+
+    /// Alt+Shift+Enter: what each folder here holds, in the size column.
+    pub fn count_folder_sizes(&mut self) {
+        self.panes[self.active].count_all_folders();
+    }
+
     /// Ctrl+F: find files below the folder in the active pane.
     pub fn open_search(&mut self) {
         let folder = self.panes[self.active].real_dir();
@@ -984,12 +999,18 @@ impl App {
         self.prepare_transfer(clip.cut, paths, &dest.to_string_lossy(), false);
     }
 
-    pub fn add_bookmark(&mut self) {
+    /// Ctrl+B: bookmarks this folder, or takes the bookmark away again.
+    pub fn toggle_bookmark(&mut self) {
         let p = self.panes[self.active].path.clone();
-        if !self.settings.bookmarks.contains(&p) {
-            self.settings.bookmarks.push(p.clone());
-            self.dirty = true;
+        let folder = crate::app::tilde(&p);
+        if self.settings.bookmarks.contains(&p) {
+            self.settings.bookmarks.retain(|b| b != &p);
+            self.set_status(tr!("bookmark-removed", folder = folder), false);
+        } else {
+            self.settings.bookmarks.push(p);
+            self.set_status(tr!("bookmark-added", folder = folder), false);
         }
+        self.dirty = true;
     }
 
     pub fn remove_bookmark(&mut self) {
@@ -1313,6 +1334,7 @@ impl App {
         let show = self.settings.show_hidden;
         for p in &mut self.panes {
             p.show_dotdot = self.settings.show_dotdot;
+            p.resort_names();
             p.set_show_hidden(show);
         }
         self.rebuild_bindings();

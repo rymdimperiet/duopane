@@ -96,6 +96,8 @@ pub fn builtin() -> Vec<Command> {
         cmd!("open_in_right", ["Ctrl+Right"], |a, _| a.open_in(1)),
         cmd!("mirror", ["Ctrl+Shift+M"], |a, _| a.mirror()),
         cmd!("batch_rename", ["Ctrl+M"], |a, _| a.ask_batch_rename()),
+        cmd!("flat_view", ["Ctrl+Shift+B"], |a, _| a.flat_view()),
+        cmd!("count_folder_sizes", ["Alt+Shift+Enter"], |a, _| a.count_folder_sizes()),
         cmd!("swap_panes", ["Ctrl+U"], |a, _| a.swap_panes()),
         cmd!("edit_path", ["Ctrl+L"], |a, _| a.edit_path()),
         cmd!("copy_path", ["Ctrl+Shift+C"], |a, ctx| a.copy_paths(ctx)),
@@ -104,7 +106,7 @@ pub fn builtin() -> Vec<Command> {
         cmd!("clip_paste", ["Ctrl+V"], |a, _| a.paste_files()),
         cmd!("drag_out", [], |a, _| a.drag_out()),
         cmd!("open_terminal", ["F9"], |a, _| a.open_terminal()),
-        cmd!("add_bookmark", ["Ctrl+B"], |a, _| a.add_bookmark()),
+        cmd!("add_bookmark", ["Ctrl+B"], |a, _| a.toggle_bookmark()),
         cmd!("remove_bookmark", ["Ctrl+Alt+B"], |a, _| a.remove_bookmark()),
         // The old commanders' drive menus. Some desktops take these keys (KDE's
         // launcher widget likes Alt+F1); free them there, or rebind these.

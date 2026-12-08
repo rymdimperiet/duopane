@@ -630,12 +630,12 @@ pub fn tree_size(p: &Path) -> u64 {
 /// rather than by its whole path.
 pub fn tree_size_until(p: &Path, stop: &AtomicBool) -> u64 {
     use std::sync::{Condvar, Mutex};
-    match fs::symlink_metadata(p) {
-        Ok(m) if m.is_dir() => {}
+    let home = match fs::symlink_metadata(p) {
+        Ok(m) if m.is_dir() => device(&m),
         Ok(m) if m.file_type().is_symlink() => return 0,
         Ok(m) => return m.len(),
         Err(_) => return 0,
-    }
+    };
     let total = AtomicU64::new(0);
     // Folders waiting to be read, and how many are not finished yet.
     let work = Mutex::new((vec![p.to_path_buf()], 1usize));
@@ -663,7 +663,13 @@ pub fn tree_size_until(p: &Path, stop: &AtomicBool) -> u64 {
                 let (mut sub, mut bytes) = (Vec::new(), 0);
                 for e in fs::read_dir(&dir).into_iter().flatten().flatten() {
                     match e.file_type() {
-                        Ok(t) if t.is_dir() => sub.push(e.path()),
+                        // Not into other drives mounted below (a network share,
+                        // /proc): what's on this one is what the folder holds here.
+                        Ok(t) if t.is_dir() => {
+                            if e.path().symlink_metadata().is_ok_and(|m| device(&m) == home) {
+                                sub.push(e.path());
+                            }
+                        }
                         Ok(t) if t.is_symlink() => {}
                         _ => bytes += e.metadata().map_or(0, |m| m.len()),
                     }
@@ -677,6 +683,17 @@ pub fn tree_size_until(p: &Path, stop: &AtomicBool) -> u64 {
         }
     });
     total.into_inner()
+}
+
+/// Which drive a file is on (always the same where that can't be told).
+fn device(m: &fs::Metadata) -> u64 {
+    #[cfg(unix)]
+    return std::os::unix::fs::MetadataExt::dev(m);
+    #[cfg(not(unix))]
+    {
+        let _ = m;
+        0
+    }
 }
 
 pub fn remove_path(p: &Path) -> std::io::Result<()> {

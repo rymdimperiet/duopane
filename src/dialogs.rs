@@ -162,6 +162,20 @@ fn keep_focus_in(ctx: &egui::Context, id: egui::Id) {
     ctx.memory_mut(|m| m.set_modal_layer(egui::LayerId::new(egui::Order::Foreground, id)));
 }
 
+/// A number to drag or type. Focused (Tab), egui turns it into a text box,
+/// whose height is the font's line plus a margin, a fraction of a pixel more
+/// than the usual widget height; that made the row, and so the whole dialog,
+/// grow a little as Tab went past. Both are the text box's height here.
+pub(crate) fn number_field(ui: &mut egui::Ui, value: egui::DragValue) -> egui::Response {
+    ui.scope(|ui| {
+        let h = ui.text_style_height(&egui::TextStyle::Body) + 4.0; // 2 above, 2 below
+        let s = ui.spacing_mut();
+        s.interact_size.y = s.interact_size.y.max(h.ceil());
+        ui.add(value)
+    })
+    .inner
+}
+
 /// A button for a dialog's row of answers. They share a minimum width, so a
 /// short "OK" is as wide as "Cancel" and the row looks even; longer labels
 /// still grow to fit.
@@ -387,11 +401,11 @@ impl App {
                         ui.label(tr!("batch-counter"));
                         ui.horizontal(|ui| {
                             ui.label(tr!("batch-start"));
-                            ui.add(egui::DragValue::new(&mut rules.counter_start));
+                            number_field(ui, egui::DragValue::new(&mut rules.counter_start));
                             ui.label(tr!("batch-step"));
-                            ui.add(egui::DragValue::new(&mut rules.counter_step));
+                            number_field(ui, egui::DragValue::new(&mut rules.counter_step));
                             ui.label(tr!("batch-digits"));
-                            ui.add(egui::DragValue::new(&mut rules.counter_width).range(1..=12));
+                            number_field(ui, egui::DragValue::new(&mut rules.counter_width).range(1..=12));
                         });
                         ui.end_row();
                     }));
@@ -742,7 +756,7 @@ impl App {
                                 self.settings.sort_language = choice;
                                 crate::pane::set_collation(choice);
                                 for p in &mut self.panes {
-                                    p.apply_view();
+                                    p.resort_names();
                                 }
                                 self.dirty = true;
                             }
@@ -1814,6 +1828,33 @@ mod tests {
         frame(vec![]);
         drop(frame);
         assert_eq!(pick, 2, "a choice in the drop-down was picked");
+    }
+
+    /// Tab onto a number field (batch rename's counter) mustn't change its size.
+    #[test]
+    fn number_fields_keep_their_size_when_focused() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, &crate::settings::Settings::default());
+        let mut v: i64 = 1;
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 400.0))), events, ..Default::default() };
+            let mut out = (egui::Rect::NOTHING, false);
+            ctx.run_ui(input, |ui| {
+                let row = ui.horizontal(|ui| {
+                    ui.label("start");
+                    let r = number_field(ui, egui::DragValue::new(&mut v));
+                    out.1 = r.has_focus();
+                });
+                out.0 = row.response.rect;
+            }).drop_without_applying_deltas();
+            out
+        };
+        let (idle, _) = frame(vec![]);
+        let tab = egui::Event::Key { key: Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        frame(vec![tab]);
+        let (focused, has) = frame(vec![]);
+        assert!(has, "Tab put the focus on it");
+        assert_eq!(idle.size(), focused.size());
     }
 
     /// Opens the conflict dialog, presses `keys` one frame each, and returns the

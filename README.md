@@ -49,6 +49,8 @@ Shift or Ctrl for the rest). The main ones:
 | Ctrl+P | Go to folder |
 | Ctrl+Shift+P | Command palette |
 | Ctrl+F | Find files |
+| Ctrl+Shift+B | Flat view: every file below this folder in one list |
+| Alt+Shift+Enter | Count folder sizes (Esc stops) |
 | Ctrl+Q | Quick view in the other pane |
 | F3 / F4 | View / edit |
 | F5 / F6 | Copy / move to the other pane |
@@ -86,6 +88,20 @@ progress bar (or Ctrl+J) lists what's left, job by job.
 Copy dialog instead of acting directly. On X11, dragging out needs
 [ripdrag](https://github.com/nik012003/ripdrag) or [dragon-drop](https://github.com/mwh/dragon).
 `DUOPANE_NO_NATIVE_DRAG=1` turns native dragging off.
+
+**Flat view** (Ctrl+Shift+B) lists every file below the folder, named by its
+path from there, so you can sort, filter and select across all of them: every
+`.flac` under Music by size, or every `.tmp` in a project to trash at once. It
+skips hidden folders until Ctrl+H shows them, doesn't follow links to folders
+or go into other drives mounted below, and stops at 200 000 files. Esc stops a
+slow one; Ctrl+Shift+B or Backspace goes back.
+
+**Folder sizes** (Alt+Shift+Enter) shows what every folder holds in the size
+column, counted in the background (Esc stops). Sorted by size, the folders take
+their places once all are counted, and a reload counts them again. Selected
+folders are always counted, for the footer's total. Other drives mounted below
+(network shares included) aren't counted. The footer's right side shows the free
+space on the folder's drive.
 
 **Find files** (Ctrl+F) matches every word anywhere in the path: `holiday jpg`.
 Text in quotes is looked for inside files: `*.md "budget" -"draft"`, or `/regex/`;
@@ -132,7 +148,7 @@ was open first, and hands over when it closes.
 
 **Also:** Open with (Ctrl+Enter), checksums (SHA-256, checks SHA256SUMS), properties
 and permissions (Alt+Enter), secondary sort (Ctrl+click a column), bookmarks
-(Ctrl+B).
+(Ctrl+B; again removes it).
 
 If Duopane crashes, what happened is written to `~/.local/state/duopane/crash.log`,
 and the next start says so. Adding it to a bug report helps a lot.
@@ -189,8 +205,9 @@ Not there yet: writing into archives, side-by-side file diff.
 
 Windows works, but hasn't been tested thoroughly; build it with
 `cargo build --release`. There, the drive menu has no drives or mounting,
-files can be dragged in from other apps but not out, and Ctrl+C/V of files
-works within Duopane (other apps get their paths as text). macOS builds but
+files can be dragged in from other apps but not out, Ctrl+C/V of files
+works within Duopane (other apps get their paths as text), and the footer
+doesn't show free space yet. macOS builds but
 hasn't been tried.
 
 `src/main.rs` has a map of the code. `scripts/demo.sh` starts Duopane in a

@@ -253,6 +253,7 @@ font-filter = Filter…
 ## What commands say (status line, questions)
 
 doing-batch-rename = Batch rename
+doing-flat-view = Flat view
 doing-copy-in-place = Copying in place
 doing-deleting = Deleting
 doing-making-file = Making a file
@@ -311,6 +312,8 @@ clipboard-archive = Can't put files from an archive on the clipboard yet (F5 cop
 nothing-to-paste = No files on the clipboard
 clipboard-gone = The clipboard's files are gone
 not-bookmarked = This folder isn't bookmarked
+bookmark-added = Bookmarked { $folder } (Ctrl+B again removes it)
+bookmark-removed = Removed the bookmark for { $folder }
 nothing-to-copy = Nothing to copy here
 move-out-of-archive = Can't move out of an archive (F5 copies)
 extract-to = Copy { $what } out of the archive to:
@@ -545,6 +548,8 @@ cmd-open-in-left = Open in the left pane
 cmd-open-in-right = Open in the right pane
 cmd-mirror = Same folder in the other pane
 cmd-batch-rename = Batch rename…
+cmd-flat-view = Flat view: all files below this folder
+cmd-count-folder-sizes = Count folder sizes
 cmd-swap-panes = Swap panes
 cmd-edit-path = Edit path…
 cmd-copy-path = Copy path
@@ -553,7 +558,7 @@ cmd-clip-cut = Cut files
 cmd-clip-paste = Paste files
 cmd-drag-out = Drag to another app…
 cmd-open-terminal = Open terminal here
-cmd-add-bookmark = Bookmark this folder
+cmd-add-bookmark = Bookmark this folder (again: remove the bookmark)
 cmd-remove-bookmark = Remove bookmark
 cmd-places-left = Drives, left pane…
 cmd-places-right = Drives, right pane…
@@ -637,6 +642,12 @@ folder-empty = Empty folder
 footer-selected = { $selected } of { $count } selected, { $size }
 footer-hidden = (hidden files off: Ctrl+.)
 footer-loading = Loading { $path }…
+footer-esc-stops = (Esc stops)
+footer-counting =
+    Counting folder sizes, { $left ->
+        [one] 1 left
+       *[other] { $left } left
+    }…
 footer-filter = Filter: { $text }
 footer-esc-shows-all = (Esc shows all)
 results-title =
@@ -645,6 +656,12 @@ results-title =
        *[other] { $count } items
     })
 results-back = Back (Backspace)
+flat-title =
+    All files below { $folder } ({ $count ->
+        [one] 1 file
+       *[other] { $count } files
+    })
+flat-cut = (stopped at { $limit } files)
 bookmarked = Bookmarked
 menu-open = Open
 menu-open-inside = Browse inside
