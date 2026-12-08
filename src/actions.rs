@@ -1471,6 +1471,14 @@ impl App {
             }
         }
         add(&mut found, PathBuf::from("/"), 0);
+        // zoxide's folders, ranked like our own by its scores: the copy read
+        // in the background (at start, and after each Go to, for the next).
+        if self.settings.zoxide_in_go_to {
+            for (p, score) in crate::zoxide::known(std::time::Duration::from_millis(300)) {
+                add(&mut found, p, 40 + ((1.0 + score).ln() * 60.0) as i32);
+            }
+            crate::zoxide::refresh();
+        }
         // Subfolders, and leaving out folders that are gone, need the disk, which
         // can hang on a network folder whose server has gone: then the list is
         // shown without them.

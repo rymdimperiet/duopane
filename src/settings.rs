@@ -120,6 +120,10 @@ pub struct Settings {
     pub language: String,
     /// Ask GitHub about once a day whether a newer Duopane is out (see update.rs).
     pub check_for_updates: bool,
+    /// Go to also offers the folders zoxide knows (when it's installed).
+    pub zoxide_in_go_to: bool,
+    /// Folders opened here are added to zoxide's list (off: it's zoxide's data).
+    pub zoxide_add_visits: bool,
     /// Override default shortcuts: command id -> list of keys, e.g. "copy": ["F5", "Ctrl+Shift+C"].
     pub key_bindings: BTreeMap<String, Vec<String>>,
     pub custom_commands: Vec<CustomCommand>,
@@ -171,6 +175,8 @@ impl Default for Settings {
             keep_stack: true,
             language: String::new(),
             check_for_updates: true,
+            zoxide_in_go_to: true,
+            zoxide_add_visits: false,
             key_bindings: BTreeMap::new(),
             lister_plugins: vec![ListerPlugin {
                 name: "SVG picture".into(),

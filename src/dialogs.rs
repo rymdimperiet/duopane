@@ -727,6 +727,15 @@ impl App {
                                 self.dirty = true;
                             }
                             ui.end_row();
+                            ui.label("zoxide");
+                            ui.vertical(|ui| {
+                                let a = ui.checkbox(&mut self.settings.zoxide_in_go_to, tr!("look-zoxide-go-to")).on_hover_text(tr!("look-zoxide-go-to-tip"));
+                                let b = ui.checkbox(&mut self.settings.zoxide_add_visits, tr!("look-zoxide-add")).on_hover_text(tr!("look-zoxide-add-tip"));
+                                if a.changed() || b.changed() {
+                                    self.dirty = true;
+                                }
+                            });
+                            ui.end_row();
 
                             ui.label(tr!("look-language"));
                             let lang_name = |code: &str| crate::i18n::BUILT_IN.iter().find(|(c, _, _)| *c == code).map(|(_, n, _)| n.to_string());

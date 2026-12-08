@@ -232,6 +232,10 @@ impl App {
         crate::i18n::set_language(&settings.language);
         crate::pane::set_collation(settings.sort_language);
         theme::apply(&cc.egui_ctx, &settings);
+        // Ready before the first Go to (zoxide's first run can be slow).
+        if settings.zoxide_in_go_to {
+            crate::zoxide::refresh();
+        }
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         // Lets the lister's Markdown view show pictures from files.
         egui_extras::install_image_loaders(&cc.egui_ctx);
@@ -428,6 +432,9 @@ impl App {
                 if self.panes[idx].archive.is_none() {
                     let p = self.panes[idx].path.clone();
                     self.state.visit(&p, crate::state::now());
+                    if self.settings.zoxide_add_visits {
+                        crate::zoxide::add(&p);
+                    }
                     self.dirty = true;
                 }
                 self.dirty = true;

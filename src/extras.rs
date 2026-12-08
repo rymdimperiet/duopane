@@ -19,7 +19,6 @@ pub struct Extra {
 
 /// The ones that matter on this system.
 pub fn list() -> Vec<Extra> {
-    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
     let mut out = vec![
         Extra { name: "ffmpeg", what: tr("extra-ffmpeg"), found: || have("ffmpeg") && have("ffprobe") },
         Extra { name: "poppler", what: tr("extra-poppler"), found: || have("pdftoppm") && have("pdfinfo") && have("pdftotext") },
@@ -30,6 +29,7 @@ pub fn list() -> Vec<Extra> {
         Extra { name: "sshfs", what: tr("extra-sshfs"), found: || have("sshfs") },
         Extra { name: "kio-fuse / gvfs-smb", what: tr("extra-smb"), found: || have("gio") || crate::smb::kio_fuse() },
     ]);
+    out.push(Extra { name: "zoxide", what: tr("extra-zoxide"), found: || have("zoxide") });
     out
 }
 
