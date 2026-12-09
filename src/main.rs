@@ -2,7 +2,11 @@
 //!
 //! Module map (start reading here if you want to change something):
 //! - `app.rs`      – app state, the per-frame loop and keyboard handling
-//! - `actions.rs`  – what each command does (copy, rename, go to, ...)
+//! - `actions.rs`  – what each command does; moving around in the panes. By topic
+//!   in `actions/`: `transfer.rs` (copy, move, clipboard, drag), `files.rs`
+//!   (rename, new, delete, archives), `viewer.rs`, `places.rs`, `stack.rs`,
+//!   `palette.rs` (palette, Go to, keys), `programs.rs` (opening files, editor,
+//!   terminal, custom commands), `look.rs` (settings, schemes, text size)
 //! - `ui.rs`       – drawing the two panes and the bottom bars
 //! - `dialogs.rs`  – pop-up dialogs, "Go to" and the command palette
 //! - `commands.rs` – every command and its default shortcut (add your own here)

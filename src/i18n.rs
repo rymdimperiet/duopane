@@ -169,12 +169,29 @@ mod tests {
         out
     }
 
+    /// Every source file, in subfolders too.
+    fn source_files() -> Vec<std::path::PathBuf> {
+        let mut out = Vec::new();
+        let mut dirs = vec![std::path::PathBuf::from("src")];
+        while let Some(d) = dirs.pop() {
+            for f in std::fs::read_dir(d).unwrap() {
+                let path = f.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        assert!(out.iter().any(|p| p.ends_with("actions/files.rs")), "subfolders are read");
+        out
+    }
+
     /// Keys used in the code: `tr("…")` and `tr!("…"`, with the values passed to `tr!`.
     fn used() -> Vec<(String, String, BTreeSet<String>)> {
         let named = regex::Regex::new(r"^\s*(\w+)\s*=[^=]").unwrap();
         let mut out = Vec::new();
-        for f in std::fs::read_dir("src").unwrap() {
-            let path = f.unwrap().path();
+        for path in source_files() {
             // This file only shows how the calls look.
             if path.ends_with("i18n.rs") {
                 continue;
@@ -243,7 +260,7 @@ mod tests {
             seen.insert(format!("keybar-{}", c.id.replace('_', "-")));
         }
         // Keys kept in tables (like the conflict buttons) are used through `tr(label)`.
-        let all_code: String = std::fs::read_dir("src").unwrap().map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap()).collect();
+        let all_code: String = source_files().iter().map(|p| std::fs::read_to_string(p).unwrap()).collect();
         for k in en.keys() {
             if !seen.contains(k) && !all_code.contains(&format!("\"{k}\"")) {
                 problems.push(format!("lang/en.ftl: \"{k}\" isn't used anywhere"));
