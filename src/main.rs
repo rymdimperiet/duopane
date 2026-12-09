@@ -7,7 +7,9 @@
 //!   (rename, new, delete, archives), `viewer.rs`, `places.rs`, `stack.rs`,
 //!   `palette.rs` (palette, Go to, keys), `programs.rs` (opening files, editor,
 //!   terminal, custom commands), `look.rs` (settings, schemes, text size)
-//! - `ui.rs`       – drawing the two panes and the bottom bars
+//! - `ui.rs`       – drawing the two panes. By topic in `ui/`: `bottom.rs`
+//!   (status line, job queue, key bar), `path_bar.rs`, `rows.rs`, `columns.rs`,
+//!   `tests.rs`
 //! - `dialogs.rs`  – pop-up dialogs: the shared look and the smaller ones. By
 //!   topic in `dialogs/`: `settings.rs` (F12), `batch_rename.rs`, `palette.rs`
 //!   (command palette, Go to), `conflict.rs` (overwrite?), `menu.rs` (right
