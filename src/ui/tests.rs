@@ -58,6 +58,12 @@ fn footer_shows_free_space_when_theres_room() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(!shows(&texts(&mut pane, 230.0)), "too narrow: the counts come first");
+    // A note (the name being searched for) stands in for the counts, in the footer,
+    // so it never covers a row.
+    pane.footer_note = Some((tr!("quick-find", text = "primus"), crate::theme::c().accent, None));
+    let t = texts(&mut pane, 700.0);
+    assert!(t.iter().any(|s| s == &tr!("quick-find", text = "primus")), "{t:?}");
+    assert!(!t.iter().any(|s| s.contains(&tr!("count-files", count = 0))), "the counts give way: {t:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -524,4 +530,23 @@ fn ctrl_double_click_resets_everything() {
     }
     assert_eq!(split, 0.5);
     assert!(matches!(actions[..], [Action::RunId("reset_layout")]));
+}
+
+/// A row with few keys (Shift+Alt with one custom command, say) doesn't
+/// stretch its buttons over the whole width; a full row still fills it.
+#[test]
+fn few_keys_dont_stretch_over_the_bar() {
+    let sz = KeySizes { pad: 8.0, gap: 4.0, min_label: 20.0, more: 12.0 };
+    let one = |n: usize| {
+        let keys = vec![30.0; n];
+        let labels = vec![60.0; n];
+        let fit = fit_keys(1600.0, &keys, &labels, sz);
+        button_widths(row_room(1600.0, n), &keys, &labels, fit, sz)
+    };
+    let b = one(1);
+    assert!(b[0] < 1600.0 / FULL_ROW as f32, "one key: {b:?}");
+    assert!(b[0] >= 68.0, "its label still fits: {b:?}");
+    let full = one(FULL_ROW);
+    assert_eq!(row_room(1600.0, FULL_ROW), 1600.0);
+    assert!((full[0] - b[0]).abs() < 30.0, "as wide as in a full row: {} vs {}", full[0], b[0]);
 }

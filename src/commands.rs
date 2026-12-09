@@ -134,6 +134,7 @@ pub fn builtin() -> Vec<Command> {
         cmd!("font_bigger", ["Ctrl+Plus", "Ctrl+Equals"], |a, ctx| a.change_font(ctx, 1.0)),
         cmd!("font_smaller", ["Ctrl+Minus"], |a, ctx| a.change_font(ctx, -1.0)),
         cmd!("appearance", ["F12"], |a, ctx| a.open_appearance(ctx)),
+        cmd!("custom_commands", [], |a, _| a.open_custom_commands()),
         cmd!("help", ["F1"], |a, _| a.show_help()),
         cmd!("make_default_file_manager", [], |a, _| a.make_default_file_manager()),
         cmd!("stop_default_file_manager", [], |a, _| a.stop_default_file_manager()),
@@ -168,6 +169,10 @@ impl Shortcut {
     }
 
     pub fn parse(text: &str) -> Option<Self> {
+        // "Shift-Alt-F1" is written with dashes in many places; "Ctrl+-" keeps its minus.
+        if !text.contains('+') && text.trim().len() > 1 && text.contains('-') && !text.trim().ends_with('-') {
+            return Self::parse(&text.replace('-', "+"));
+        }
         let mut s = Shortcut { key: Key::Escape, ctrl: false, shift: false, alt: false };
         let parts: Vec<&str> = text.split('+').map(str::trim).collect();
         // "Ctrl++" means Ctrl and the plus key, "+" the plus key alone.
@@ -265,6 +270,8 @@ mod tests {
         assert!(s.ctrl && s.shift && !s.alt);
         assert_eq!(s.key, Key::P);
         assert_eq!(Shortcut::parse("F5").unwrap().key, Key::F5);
+        assert_eq!(Shortcut::parse("Shift-Alt-F1"), Shortcut::parse("Shift+Alt+F1"), "dashes between keys");
+        assert!(Shortcut::parse("Shift-Alt-F1").is_some());
         assert_eq!(Shortcut::parse("Ctrl+.").unwrap().key, Key::Period);
         assert_eq!(Shortcut::parse("Alt+Left").unwrap().key, Key::ArrowLeft);
         assert_eq!(Shortcut::parse("Ctrl+Period").unwrap().label(), "Ctrl+.");

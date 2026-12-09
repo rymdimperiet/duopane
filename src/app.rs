@@ -60,6 +60,10 @@ pub enum Modal {
     Confirm { title: String, message: String, buttons: Vec<(String, Option<Confirmed>)>, focus: usize },
     Palette(crate::dialogs::PaletteState),
     Message { title: String, text: String },
+    /// What a custom command printed (`show_output`).
+    Output { title: String, out: String, err: String },
+    /// Making and changing custom commands: a working copy, the one picked, its keys as typed.
+    CustomCommands { list: Vec<crate::settings::CustomCommand>, at: usize, keys: String },
     /// Colour scheme and fonts.
     Appearance { ui_filter: String, mono_filter: String },
     /// Pack files into an archive (Alt+F5).
@@ -151,6 +155,8 @@ pub struct App {
     pub(crate) actions: Vec<Action>,
     /// A drive being mounted or unmounted, or an SFTP server being connected.
     pub(crate) mount_job: Option<MountJob>,
+    /// Custom commands running in the background.
+    pub(crate) custom_runs: Vec<crate::custom::Running>,
     /// A newer release, once known (shown in the key bar and the About box).
     pub(crate) update: Option<crate::update::Release>,
     update_rx: Option<std::sync::mpsc::Receiver<Option<crate::update::Release>>>,
@@ -294,6 +300,7 @@ impl App {
             title: String::new(),
             actions: Vec::new(),
             mount_job: None,
+            custom_runs: Vec::new(),
             update: None,
             update_rx: None,
             undo: Vec::new(),
@@ -614,6 +621,7 @@ impl App {
                 self.mount_done(job, r);
             }
         }
+        self.custom_finished();
         for i in 0..2 {
             self.panes[i].git.poll();
             match self.panes[i].poll_loading() {
@@ -1201,6 +1209,7 @@ impl eframe::App for App {
             || self.panes.iter().any(Pane::is_loading)
             || self.panes.iter().any(Pane::counting_folders)
             || self.panes.iter().any(|p| p.git.asking())
+            || !self.custom_runs.is_empty()
             || self.quick_view.as_ref().is_some_and(|q| q.busy());
         ctx.request_repaint_after(Duration::from_millis(if busy { 100 } else { 1000 }));
     }

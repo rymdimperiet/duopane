@@ -44,6 +44,13 @@ impl App {
                 let keys = !self.stack_view.focused;
                 let b0 = self.settings.bookmarks.contains(&self.panes[0].path);
                 let b1 = self.settings.bookmarks.contains(&self.panes[1].path);
+                // The note goes in the active pane's footer (the other one's, when
+                // Quick view stands in for the active pane).
+                let note = self.footer_note();
+                let noted = if self.quick_view.as_ref().is_some_and(|q| q.slot == active) { 1 - active } else { active };
+                for (i, p) in self.panes.iter_mut().enumerate() {
+                    p.footer_note = if i == noted { note.clone() } else { None };
+                }
                 let (left, right) = self.panes.split_at_mut(1);
                 let actions = &mut self.actions;
                 let quick_view = &mut self.quick_view;
@@ -268,7 +275,7 @@ fn pane_ui(ui: &mut egui::Ui, pane: &mut Pane, idx: usize, active: bool, keys: b
 
         // --- footer ---
         ui.add_space(gap);
-        let (foot_rect, _) = ui.allocate_exact_size(vec2(full_w, footer_h), Sense::hover());
+        let (foot_rect, foot) = ui.allocate_exact_size(vec2(full_w, footer_h), Sense::hover());
         ui.painter().hline(foot_rect.x_range(), foot_rect.top(), Stroke::new(1.0_f32, theme::c().border));
         pane.count_folders();
         let (dirs, files, sel, bytes, counting) = pane.summary();
@@ -299,13 +306,17 @@ fn pane_ui(ui: &mut egui::Ui, pane: &mut Pane, idx: usize, active: bool, keys: b
             x = r.right() + 14.0;
         }
         let hidden = if pane.filter.is_empty() { hidden } else { format!("   {}", tr!("footer-esc-shows-all")) };
-        let left = ui.painter().text(
-            pos2(x, foot_rect.center().y),
-            Align2::LEFT_CENTER,
-            format!("{text}{hidden}"),
-            small.clone(),
-            if sel > 0 { theme::c().selected } else { theme::c().dim },
-        );
+        // A note (the name being searched for, a message) stands in for the counts for a moment.
+        let (line, color) = match &pane.footer_note {
+            Some((note, color, announce)) => {
+                if let Some(error) = announce {
+                    crate::a11y::announce(&foot, note, *error);
+                }
+                (note.clone(), *color)
+            }
+            None => (format!("{text}{hidden}"), if sel > 0 { theme::c().selected } else { theme::c().dim }),
+        };
+        let left = ui.painter().with_clip_rect(foot_rect).text(pos2(x, foot_rect.center().y), Align2::LEFT_CENTER, line, small.clone(), color);
         // Free space on this drive at the right, when there's room for it
         // beside what's at the left (that comes first).
         if let Some((free, total)) = pane.disk_space(ui.ctx()) {

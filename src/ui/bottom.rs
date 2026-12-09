@@ -92,7 +92,7 @@ impl App {
                 let sz = KeySizes { pad, gap, min_label, more: more_w };
                 let fit = fit_keys(avail, &keys, &labels, sz);
                 let pairs: Vec<(&str, &str)> = entries.iter().map(|(k, l, _)| (k.as_str(), l.as_str())).collect();
-                let buttons = button_widths(avail, &keys, &labels, fit, sz);
+                let buttons = button_widths(row_room(avail, entries.len()), &keys, &labels, fit, sz);
                 if let Some(i) = draw_keys(ui, &pairs, &labels, fit, &buttons) {
                     if let Some((.., action)) = entries.into_iter().nth(i) {
                         self.actions.push(action);
@@ -110,12 +110,22 @@ impl App {
         });
     }
 
-    /// Messages, progress of file operations and the name search.
+    /// What the active pane's footer says for a moment instead of its counts:
+    /// the name being searched for, or a message (true: read out to screen
+    /// readers, as an error or not). In the footer, it never covers a row.
+    pub(crate) fn footer_note(&self) -> Option<(String, egui::Color32, Option<bool>)> {
+        if !self.quick.is_empty() && self.quick_at.elapsed() < Duration::from_millis(crate::app::QUICK_SEARCH_MS) {
+            return Some((tr!("quick-find", text = &self.quick), theme::c().accent, None));
+        }
+        let s = self.status.as_ref().filter(|s| s.at.elapsed() < Duration::from_secs(if s.error { 8 } else { 5 }))?;
+        Some((s.text.clone(), if s.error { theme::c().error } else { theme::c().ok }, Some(s.error)))
+    }
+
+    /// The progress of file operations, floating over the panes (it has a
+    /// bar to click and a Cancel button). Messages go in the footer.
     pub(super) fn status_bar(&mut self, ctx: &egui::Context) {
-        // Only take up room when there's something to say.
-        let searching = !self.quick.is_empty() && self.quick_at.elapsed() < Duration::from_millis(crate::app::QUICK_SEARCH_MS);
-        let message = self.status.as_ref().is_some_and(|s| s.at.elapsed() < Duration::from_secs(if s.error { 8 } else { 5 }));
-        if self.job.is_none() && !searching && !message {
+        if self.job.is_none() {
+            self.queue_open = false;
             return;
         }
         // A small note floating over the bottom-left of the panes, so nothing in the
@@ -131,9 +141,7 @@ impl App {
                     .fill(theme::c().header)
                     .inner_margin(egui::Margin::symmetric(12, 6))
                     .show(ui, |ui| {
-                if self.job.is_none() {
-                    self.queue_open = false;
-                } else if self.queue_open {
+                if self.queue_open {
                     self.queue_list(ui);
                 }
                 ui.horizontal(|ui| {
@@ -160,13 +168,6 @@ impl App {
                         }
                         if !self.queue.is_empty() {
                             ui.label(egui::RichText::new(tr!("job-queued", count = self.queue.len())).color(theme::c().dim));
-                        }
-                    } else if !self.quick.is_empty() && self.quick_at.elapsed() < Duration::from_millis(crate::app::QUICK_SEARCH_MS) {
-                        ui.label(egui::RichText::new(tr!("quick-find", text = &self.quick)).color(theme::c().accent));
-                    } else if let Some(s) = &self.status {
-                        if s.at.elapsed() < Duration::from_secs(if s.error { 8 } else { 5 }) {
-                            let r = ui.label(egui::RichText::new(&s.text).color(if s.error { theme::c().error } else { theme::c().ok }));
-                            crate::a11y::announce(&r, &s.text, s.error);
                         }
                     }
                 });
@@ -206,6 +207,16 @@ impl App {
         });
         ui.separator();
     }
+}
+
+/// A full key bar has this many keys (F1 to F10, and more).
+pub(super) const FULL_ROW: usize = 10;
+
+/// How much of the width a row of `n` keys fills: all of it when it's a full
+/// row, but a few keys (Shift+Alt, say) only get the room they'd have in a
+/// full row, from the left, rather than stretching over the whole width.
+pub(super) fn row_room(avail: f32, n: usize) -> f32 {
+    if n >= FULL_ROW { avail } else { avail * n as f32 / FULL_ROW as f32 }
 }
 
 /// The size of a line of text (a small button is exactly this tall).

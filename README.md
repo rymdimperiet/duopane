@@ -187,7 +187,8 @@ Everything else is in the file:
 - Keys are easiest to change in the command palette (Ctrl+Shift+P): F2 on a
   command, then the new key. Only changed keys are written to `key_bindings`;
   command ids are in `src/commands.rs`.
-- Custom commands get `{path}`, `{dir}`, `{other}` and `{selected}`, quoted.
+- Custom commands are easier to make in their own dialog; see
+  [Custom commands](#custom-commands) below.
 - Lister plugins print text or a PNG/JPEG (`"output": "image"`).
 - Colour keys are listed in `src/theme.rs`.
 - **Colour schemes** are files: the built-in ones are in [`themes/`](themes),
@@ -205,6 +206,58 @@ Everything else is in the file:
 English and Swedish are built in. To change some wording, put those lines in
 `~/.config/duopane/lang/en.ftl`. A new language is a file named after it
 (`de.ftl`), listed in `BUILT_IN` in `src/i18n.rs`.
+
+## Custom commands
+
+Your own commands run any program on the files: from the command palette
+(Ctrl+Shift+P), or a key of their own. Make them in **Custom commands…**
+(in the palette, or the button in Settings). They run through `sh` with these
+filled in, each one quoted, so names with spaces or quotes are safe:
+
+| | |
+|---|---|
+| `{path}` | the file under the cursor |
+| `{selected}` | all selected files (or the one under the cursor) |
+| `{name}`, `{stem}` | its name, and its name without the extension |
+| `{dir}`, `{other}` | this pane's folder, and the other pane's |
+
+A command runs in the background, and the panes are read again when it's done,
+so new files show up. If it fails, the status line says why. (The recipes
+below never replace a file that is already there: `ffmpeg -n` refuses to, and
+the picture one checks first.) Three choices change how it runs:
+
+- **Once for each selected file**: `{path}`, `{name}` and `{stem}` are each
+  file in turn (without it, the command runs once with all of them in `{selected}`).
+- **Show what it prints** in a window when it's done.
+- **Run in a terminal window**, for commands that ask questions.
+
+Some to start from:
+
+| Name | Command | Choices |
+|---|---|---|
+| Convert to MP3 | `ffmpeg -n -i {path} -q:a 2 {stem}.mp3` | once for each |
+| Half-size pictures | `test -e {stem}-small.jpg && echo already there >&2 && exit 1; magick {path} -resize 50% {stem}-small.jpg` | once for each |
+| Make runnable | `chmod +x {selected}` | |
+| How big? | `du -sh {selected}` | show output |
+| Count lines | `wc -l {selected}` | show output |
+| Recent commits | `git -C {dir} log --oneline -20` | show output |
+| Compare with other pane | `meld {dir} {other}` | |
+| Open in VS Code | `code {dir}` | |
+| Disk usage, browsable | `ncdu {dir}` | terminal |
+
+In the settings file they look like this:
+
+```json
+"custom_commands": [
+  { "title": "Convert to MP3", "run": "ffmpeg -n -i {path} -q:a 2 {stem}.mp3", "each": true },
+  { "title": "How big?", "run": "du -sh {selected}", "show_output": true, "keys": ["Ctrl+Shift+D"] },
+  { "title": "Disk usage, browsable", "run": "ncdu {dir}", "terminal": true }
+]
+```
+
+The same values are also in the environment, for scripts: `DUOPANE_PATH`,
+`DUOPANE_SELECTED` (one per line), `DUOPANE_NAME`, `DUOPANE_STEM`, `DUOPANE_DIR`
+and `DUOPANE_OTHER`.
 
 ## Status
 

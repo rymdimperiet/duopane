@@ -9,16 +9,30 @@ use std::path::PathBuf;
 /// A command you define yourself, run through the shell.
 ///
 /// Placeholders in `run` are replaced with shell-quoted values:
-/// `{path}` the item under the cursor, `{dir}` this pane's folder,
-/// `{other}` the other pane's folder, `{selected}` all selected items.
-/// The same values are also available as the environment variables
-/// `DUOPANE_PATH`, `DUOPANE_DIR`, `DUOPANE_OTHER` and `DUOPANE_SELECTED` (one per line).
-#[derive(Serialize, Deserialize, Clone, Debug)]
+/// `{path}` the item under the cursor, `{name}` / `{stem}` its name (without
+/// the extension), `{dir}` this pane's folder, `{other}` the other pane's
+/// folder, `{selected}` all selected items. The same values are also available
+/// as the environment variables `DUOPANE_PATH`, `DUOPANE_NAME`, `DUOPANE_STEM`,
+/// `DUOPANE_DIR`, `DUOPANE_OTHER` and `DUOPANE_SELECTED` (one per line).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct CustomCommand {
     pub title: String,
     pub run: String,
     #[serde(default)]
     pub keys: Vec<String>,
+    /// Once for each selected file (`{path}` is that file), not once for all.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub each: bool,
+    /// Show what it printed when it's done.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub show_output: bool,
+    /// Run in a terminal window (for commands that ask questions).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub terminal: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// A lister plugin: a command that turns a file into text or a picture for F3.
@@ -192,7 +206,7 @@ impl Default for Settings {
             custom_commands: vec![CustomCommand {
                 title: "Open this folder in the system file browser".into(),
                 run: "xdg-open {dir}".into(),
-                keys: vec![],
+                ..CustomCommand::default()
             }],
         }
     }

@@ -197,28 +197,74 @@ impl App {
         }
     }
 
-    /// Runs one of the user's own commands from the settings file.
+    /// Runs one of the user's own commands from the settings file: in the
+    /// background (see `custom.rs`), or in a terminal window with `terminal`.
     pub(crate) fn run_custom(&mut self, i: usize) {
         let Some(c) = self.settings.custom_commands.get(i).cloned() else { return };
         let pane = &self.panes[self.active];
-        let path = self.cursor_item().map(|e| e.path.display().to_string()).unwrap_or_default();
-        let dir = pane.path.display().to_string();
-        let other = self.panes[self.other()].path.display().to_string();
-        let selected: Vec<String> = self.picked().iter().map(|p| p.display().to_string()).collect();
-        let all = selected.iter().map(|s| shell_quote(s)).collect::<Vec<_>>().join(" ");
-        let cmd = fill_placeholders(&c.run, &[("{path}", shell_quote(&path)), ("{dir}", shell_quote(&dir)), ("{other}", shell_quote(&other)), ("{selected}", all)]);
-        let res = Process::new("sh")
-            .arg("-c")
-            .arg(&cmd)
-            .current_dir(&pane.path)
-            .env("DUOPANE_PATH", &path)
-            .env("DUOPANE_DIR", &dir)
-            .env("DUOPANE_OTHER", &other)
-            .env("DUOPANE_SELECTED", selected.join("\n"))
-            .spawn_reaped();
-        match res {
-            Ok(_) => {},
-            Err(e) => self.set_status(tr!("custom-failed", name = &c.title, error = e.to_string()), true),
+        let cx = crate::custom::Context {
+            path: self.cursor_item().map(|e| e.path).unwrap_or_default(),
+            dir: pane.path.clone(),
+            other: self.panes[self.other()].path.clone(),
+            selected: self.picked(),
+        };
+        if c.each && cx.selected.is_empty() {
+            return self.set_status(tr!("custom-nothing-picked", name = &c.title), true);
+        }
+        if self.custom_runs.iter().any(|r| r.index == i) {
+            return self.set_status(tr!("custom-still-running", name = &c.title), true);
+        }
+        let jobs = crate::custom::command_lines(&c.run, c.each, &cx)
+            .into_iter()
+            .map(|(line, env)| {
+                let argv = if c.terminal {
+                    // Stays open at the end, so what it printed can be read.
+                    let line = format!("{line}\nprintf '\\n%s ' {}; read _", crate::custom::shell_quote(&tr("custom-press-enter")));
+                    self.in_terminal(vec!["sh".into(), "-c".into(), line]).unwrap_or_default()
+                } else {
+                    vec!["sh".into(), "-c".into(), line]
+                };
+                crate::custom::Job { argv, dir: cx.dir.clone(), env }
+            })
+            .collect::<Vec<_>>();
+        if jobs.iter().any(|j| j.argv.is_empty()) {
+            return self.set_status(tr("no-terminal"), true);
+        }
+        self.set_status(tr!("custom-running", name = &c.title), false);
+        self.custom_runs.push(crate::custom::start(i, c.title.clone(), c.show_output && !c.terminal, jobs));
+    }
+
+    /// The dialog for making and changing custom commands.
+    pub fn open_custom_commands(&mut self) {
+        let list = self.settings.custom_commands.clone();
+        let keys = list.first().map(|c| c.keys.join(", ")).unwrap_or_default();
+        self.modal = Some(crate::app::Modal::CustomCommands { list, at: 0, keys });
+    }
+
+    /// Custom commands that ended: the panes are read again (the command may
+    /// have made or changed files), and failures and output are shown.
+    pub(crate) fn custom_finished(&mut self) {
+        let mut i = 0;
+        while i < self.custom_runs.len() {
+            let Some(f) = self.custom_runs[i].finished() else {
+                i += 1;
+                continue;
+            };
+            let r = self.custom_runs.remove(i);
+            for p in &mut self.panes {
+                if p.results.is_none() && p.archive.is_none() {
+                    p.reload();
+                }
+            }
+            match &f.first_failure {
+                Some(why) if f.runs > 1 => self.set_status(tr!("custom-some-failed", name = &r.title, failed = f.failures, runs = f.runs, error = why.as_str()), true),
+                Some(why) => self.set_status(tr!("custom-failed", name = &r.title, error = why.as_str()), true),
+                None => self.set_status(tr!("custom-done", name = &r.title), false),
+            }
+            let has_output = !f.out.trim().is_empty() || !f.err.trim().is_empty();
+            if r.show_output && has_output && self.modal.is_none() {
+                self.modal = Some(crate::app::Modal::Output { title: r.title, out: f.out, err: f.err });
+            }
         }
     }
 
@@ -319,9 +365,6 @@ impl SpawnReaped for Process {
     }
 }
 
-pub(super) fn shell_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
-}
 
 /// Where files unpacked from archives (for viewing or opening) go; removed on exit.
 /// A new folder only we can enter, with a name nobody can guess: in a shared
@@ -359,27 +402,6 @@ pub(super) fn make_temp_area() -> Result<PathBuf, String> {
     Err(tr!("couldnt-make-temp", error = err.to_string()))
 }
 
-/// Puts the values in for the placeholders, in one pass from left to right.
-/// Replacing one placeholder after another would look for the later ones inside
-/// the values already put in: a file named `x{selected}` would then have its
-/// quoting broken, and the rest of its name read by the shell as commands.
-pub(super) fn fill_placeholders(template: &str, values: &[(&str, String)]) -> String {
-    let mut out = String::with_capacity(template.len());
-    let mut rest = template;
-    'outer: while !rest.is_empty() {
-        for (key, value) in values {
-            if let Some(after) = rest.strip_prefix(key) {
-                out.push_str(value);
-                rest = after;
-                continue 'outer;
-            }
-        }
-        let c = rest.chars().next().unwrap_or_default();
-        out.push(c);
-        rest = &rest[c.len_utf8()..];
-    }
-    out
-}
 
 #[cfg(all(test, unix))]
 mod tests {
@@ -397,25 +419,4 @@ mod tests {
         std::fs::remove_dir(&b).unwrap();
     }
 
-    /// A file name holding a placeholder and shell code must reach the command as
-    /// one quoted word, whatever placeholders the command uses.
-    #[cfg(unix)]
-    #[test]
-    fn file_names_cant_break_out_of_custom_commands() {
-        let dir = std::env::temp_dir().join(format!("duopane-custom-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        for name in ["x{selected}$(touch PWNED)", "x{path}'$(touch PWNED)'", "{dir}{other}`touch PWNED`"] {
-            let path = dir.join(name).display().to_string();
-            let values = [("{path}", shell_quote(&path)), ("{dir}", shell_quote(&path)), ("{other}", shell_quote("o")), ("{selected}", shell_quote(&path))];
-            for template in ["printf %s {path}", "printf %s {selected}", "printf %s {dir}"] {
-                let cmd = fill_placeholders(template, &values);
-                let out = std::process::Command::new("sh").arg("-c").arg(&cmd).current_dir(&dir).output().unwrap();
-                assert_eq!(String::from_utf8_lossy(&out.stdout), path, "{cmd}");
-                assert!(!dir.join("PWNED").exists(), "{cmd} ran code from the file name");
-            }
-        }
-        assert_eq!(fill_placeholders("a {path} b {selected}{dir}", &[("{path}", "P".into()), ("{dir}", "D".into()), ("{selected}", "S".into())]), "a P b SD");
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
 }

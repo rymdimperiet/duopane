@@ -152,6 +152,14 @@ impl App {
                         self.dirty = true;
                     }
                     ui.end_row();
+                    ui.label(tr!("look-commands"));
+                    if ui.button(tr!("cmd-custom-commands")).on_hover_text(tr!("look-commands-tip")).clicked() {
+                        if let Some(i) = self.commands.iter().position(|c| c.id == "custom_commands") {
+                            self.actions.push(Action::Run(CmdRef::Builtin(i)));
+                        }
+                        close = true;
+                    }
+                    ui.end_row();
                     ui.label("zoxide");
                     ui.vertical(|ui| {
                         let a = ui.checkbox(&mut self.settings.zoxide_in_go_to, tr!("look-zoxide-go-to")).on_hover_text(tr!("look-zoxide-go-to-tip"));

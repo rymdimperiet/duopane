@@ -128,6 +128,8 @@ pub struct Pane {
     pub results: Option<Arc<ResultSet>>,
     /// What the selected folders hold, counted in the background for the footer.
     folder_sizes: FolderSizes,
+    /// Said in the footer for a moment instead of the counts (see `App::footer_note`).
+    pub footer_note: Option<(String, eframe::egui::Color32, Option<bool>)>,
     /// What git says about the rows, inside a repository.
     pub git: crate::git::PaneGit,
     /// Free and total space on this folder's drive, for the footer.
@@ -276,6 +278,7 @@ impl Pane {
             probe: None,
             folder_sizes: FolderSizes::default(),
             git: crate::git::PaneGit::default(),
+            footer_note: None,
             disk: DiskSpace::default(),
             results: None,
         };

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 mod about;
 mod batch_rename;
+mod custom_commands;
 mod conflict;
 mod menu;
 mod palette;
@@ -243,6 +244,35 @@ impl App {
                     if ui.add(dialog_button(ui, tr!("close"))).clicked() {
                         close = true;
                     }
+                });
+            }
+            Modal::CustomCommands { list, at, keys } => {
+                close = self.custom_commands_dialog(ctx, list, at, keys);
+            }
+            Modal::Output { title, out, err } => {
+                let (enter, esc) = enter_esc(ctx);
+                close = enter || esc;
+                dialog(ctx, title).show(ctx, |ui| {
+                    ui.set_width(680.0);
+                    egui::ScrollArea::both().max_height(440.0).auto_shrink([false, true]).show(ui, |ui| {
+                        let mono = |s: &str| egui::RichText::new(s.trim_end()).monospace();
+                        if !out.trim().is_empty() {
+                            ui.add(egui::Label::new(mono(out)).selectable(true).extend());
+                        }
+                        if !err.trim().is_empty() {
+                            ui.add(egui::Label::new(mono(err).color(theme::c().error)).selectable(true).extend());
+                        }
+                    });
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.add(dialog_button(ui, tr!("close"))).clicked() {
+                            close = true;
+                        }
+                        if ui.add(dialog_button(ui, tr!("custom-copy-output"))).clicked() {
+                            let both = [out.trim_end(), err.trim_end()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join("\n");
+                            ui.ctx().copy_text(both);
+                        }
+                    });
                 });
             }
             Modal::BatchRename { items, others, rules, editor, first, .. } => {
