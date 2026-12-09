@@ -29,6 +29,7 @@ Duopane works without these, and says what's missing when a feature needs one:
 | plocate | Find files, Everywhere | `plocate` | `plocate` | `plocate` |
 | sshfs | SFTP servers in the drive menu | `sshfs` | `sshfs` | `fuse-sshfs` |
 | kio-fuse (KDE) or gvfs-smb | Windows shares | `kio-fuse` / `gvfs-smb` | `kio-fuse` / `gvfs-backends` | `kio-fuse` / `gvfs-smb` |
+| git | Marks changed and new files in git repositories | `git` | `git` | `git` |
 | zoxide | Go to also offers folders you've been to in a terminal | `zoxide` | `zoxide` | `zoxide` |
 
 On Arch, all at once: `sudo pacman -S --needed ffmpeg poppler plocate sshfs`.
@@ -158,7 +159,10 @@ and the next start says so. Adding it to a bug report helps a lot.
 
 `~/.config/duopane/settings.json`, opened with Ctrl+,. Settings (F12) covers
 the colour scheme, accent and cursor colours, colours for kinds of file and your
-own file types, fonts, text size, striped rows, language and name sorting. With
+own file types, fonts, text size, striped rows, language and name sorting.
+Inside a git repository, files changed since the last commit get an **M** after
+the name, new ones an **N**, folders with changes inside a dot, and what git
+ignores is dimmed; the path bar shows the branch (Settings can turn it off). With
 [zoxide](https://github.com/ajeetdsouza/zoxide) installed, Go to also offers the
 folders it knows, and (if you turn it on) folders opened in Duopane are added to
 it, so `z` in a terminal knows them. At the bottom it lists the

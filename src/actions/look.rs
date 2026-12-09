@@ -71,7 +71,11 @@ impl App {
     pub(super) fn apply_settings(&mut self, ctx: &egui::Context) {
         theme::apply(ctx, &self.settings);
         crate::pane::set_collation(self.settings.sort_language);
+        crate::git::set_enabled(self.settings.git_marks);
         self.set_language();
+        for p in &mut self.panes {
+            p.refresh_git();
+        }
         let show = self.settings.show_hidden;
         for p in &mut self.panes {
             p.show_dotdot = self.settings.show_dotdot;

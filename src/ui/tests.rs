@@ -300,6 +300,8 @@ fn screen_readers_hear_the_rows() {
     let notes = panes[0].entries.iter().position(|e| e.name == "notes.txt").unwrap();
     panes[0].set_cursor(notes);
     panes[0].toggle_selected(notes);
+    // As if the folder were a git repository with notes.txt changed.
+    panes[0].git.marks = Some(std::sync::Arc::new(crate::git::Marks::from_status(" M notes.txt\0", base.clone())));
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
     let mut actions = Vec::new();
@@ -322,9 +324,10 @@ fn screen_readers_hear_the_rows() {
     let focused = node(egui::accesskit_root_id().accesskit_id()).and_then(|r| r.active_descendant()).and_then(node).expect("the cursor row is in focus");
     assert!(label(focused).starts_with("notes.txt, "), "{}", label(focused));
     assert!(label(focused).contains("5 B"), "{}", label(focused));
+    assert!(label(focused).ends_with(&tr("git-changed")), "git marks are read out: {}", label(focused));
     assert_eq!(focused.is_selected(), Some(true));
     let rows: Vec<String> = tree.nodes.iter().filter(|(_, n)| n.role() == egui::Role::ListBoxOption).map(|(_, n)| label(n)).collect();
-    assert!(rows.iter().any(|r| r.starts_with("Music, ")), "{rows:?}");
+    assert!(rows.iter().any(|r| r.starts_with("Music, ") && !r.contains("git")), "{rows:?}");
     let where_ = crate::app::tilde(&base);
     assert!(tree.nodes.iter().any(|(_, n)| n.role() == egui::Role::ListBox && label(n) == tr!("a11y-left-pane", path = &where_)));
     let _ = std::fs::remove_dir_all(&base);

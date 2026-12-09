@@ -47,6 +47,7 @@
 //! - `icons.rs`    – file-type icons (a few Nerd Font icons in assets/icons.ttf)
 //! - `update.rs`   – asks GitHub once a day whether a newer version is out
 //! - `zoxide.rs`   – Go to mixes in zoxide's folders; visits can be added to zoxide
+//! - `git.rs`      – git marks on rows (changed, new, ignored) and the branch
 //! - `filetypes.rs` – which kind a file is (picture, music, archive…), for its colour
 //! - `i18n.rs`     – the text shown, looked up by key in `lang/*.ftl` (`tr`, `tr!`)
 //! - `a11y.rs`     – what screen readers see of the painted lists
@@ -107,6 +108,7 @@ mod ui;
 mod undo;
 mod update;
 mod zoxide;
+mod git;
 
 #[cfg(test)]
 #[test]

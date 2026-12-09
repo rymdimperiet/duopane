@@ -128,6 +128,8 @@ pub struct Pane {
     pub results: Option<Arc<ResultSet>>,
     /// What the selected folders hold, counted in the background for the footer.
     folder_sizes: FolderSizes,
+    /// What git says about the rows, inside a repository.
+    pub git: crate::git::PaneGit,
     /// Free and total space on this folder's drive, for the footer.
     disk: DiskSpace,
 }
@@ -273,6 +275,7 @@ impl Pane {
             load_wait: LOAD_WAIT,
             probe: None,
             folder_sizes: FolderSizes::default(),
+            git: crate::git::PaneGit::default(),
             disk: DiskSpace::default(),
             results: None,
         };
@@ -408,6 +411,7 @@ impl Pane {
             }
         }
         self.error = None;
+        self.refresh_git();
         // Sizes counted before may be out of date now; counting every folder
         // goes on (from scratch) when the same folder is read again.
         let recount = self.folder_sizes.all && matches!(then, After::Reload { gone: None });
@@ -445,6 +449,16 @@ impl Pane {
             self.set_cursor_to_name(&name);
         }
         Ok(moved)
+    }
+
+    /// Reads the git marks again: for a folder or a flat view of one (search
+    /// results and archives have none).
+    pub fn refresh_git(&mut self) {
+        match (&self.archive, &self.results) {
+            (None, None) => self.git.refresh(&self.path),
+            (None, Some(set)) if set.flat => self.git.refresh(&set.root.clone()),
+            _ => self.git = crate::git::PaneGit::default(),
+        }
     }
 
     /// The real folder on disk: the archive's folder while browsing inside an archive.

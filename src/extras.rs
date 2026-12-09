@@ -29,6 +29,7 @@ pub fn list() -> Vec<Extra> {
         Extra { name: "sshfs", what: tr("extra-sshfs"), found: || have("sshfs") },
         Extra { name: "kio-fuse / gvfs-smb", what: tr("extra-smb"), found: || have("gio") || crate::smb::kio_fuse() },
     ]);
+    out.push(Extra { name: "git", what: tr("extra-git"), found: || have("git") });
     out.push(Extra { name: "zoxide", what: tr("extra-zoxide"), found: || have("zoxide") });
     out
 }

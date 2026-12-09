@@ -122,6 +122,9 @@ pub struct Settings {
     pub check_for_updates: bool,
     /// Go to also offers the folders zoxide knows (when it's installed).
     pub zoxide_in_go_to: bool,
+    /// Inside a git repository: mark changed and new files, dim ignored ones,
+    /// and show the branch in the path bar.
+    pub git_marks: bool,
     /// Folders opened here are added to zoxide's list (off: it's zoxide's data).
     pub zoxide_add_visits: bool,
     /// Override default shortcuts: command id -> list of keys, e.g. "copy": ["F5", "Ctrl+Shift+C"].
@@ -176,6 +179,7 @@ impl Default for Settings {
             language: String::new(),
             check_for_updates: true,
             zoxide_in_go_to: true,
+            git_marks: true,
             zoxide_add_visits: false,
             key_bindings: BTreeMap::new(),
             lister_plugins: vec![ListerPlugin {

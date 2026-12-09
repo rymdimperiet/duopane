@@ -231,6 +231,7 @@ impl App {
         );
         crate::i18n::set_language(&settings.language);
         crate::pane::set_collation(settings.sort_language);
+        crate::git::set_enabled(settings.git_marks);
         theme::apply(&cc.egui_ctx, &settings);
         // Ready before the first Go to (zoxide's first run can be slow).
         if settings.zoxide_in_go_to {
@@ -614,6 +615,7 @@ impl App {
             }
         }
         for i in 0..2 {
+            self.panes[i].git.poll();
             match self.panes[i].poll_loading() {
                 Some(Ok(true)) => self.after_move(i, Ok(())),
                 Some(Ok(false)) | None => {}
@@ -1198,6 +1200,7 @@ impl eframe::App for App {
         let busy = self.job.is_some()
             || self.panes.iter().any(Pane::is_loading)
             || self.panes.iter().any(Pane::counting_folders)
+            || self.panes.iter().any(|p| p.git.asking())
             || self.quick_view.as_ref().is_some_and(|q| q.busy());
         ctx.request_repaint_after(Duration::from_millis(if busy { 100 } else { 1000 }));
     }

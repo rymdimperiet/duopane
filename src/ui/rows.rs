@@ -1,6 +1,7 @@
 //! One row of a pane: its name (shortened to fit), tip, marks and right-click menu.
 
 use super::*;
+use crate::git::Mark;
 
 /// A file row's tooltip: kind, size, date, and where a link points.
 pub(super) fn file_tip(e: &crate::pane::Entry, whole_name: bool, in_archive: bool) -> String {
@@ -63,6 +64,30 @@ pub(super) const ROW_MENU: &[(&str, &str)] = &[
     ("delete", "menu-delete"),
 ];
 
+/// The letter after a name, and its colour (from the scheme, so every scheme
+/// has them): M changed, N new, ! conflict, a dot for a folder with changes.
+fn git_letter(m: Mark) -> Option<(&'static str, Color32)> {
+    let c = theme::c();
+    match m {
+        Mark::Changed => Some(("M", c.accent)),
+        Mark::New => Some(("N", c.ok)),
+        Mark::Conflict => Some(("!", c.error)),
+        Mark::Inside => Some(("●", c.accent.gamma_multiply(0.8))),
+        Mark::Ignored => None,
+    }
+}
+
+/// The same, in words (tooltips and screen readers).
+fn git_words(m: Mark) -> String {
+    match m {
+        Mark::Changed => tr("git-changed"),
+        Mark::New => tr("git-new"),
+        Mark::Conflict => tr("git-conflict"),
+        Mark::Inside => tr("git-inside"),
+        Mark::Ignored => tr("git-ignored"),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn row_ui(
     ui: &mut egui::Ui,
@@ -117,6 +142,9 @@ pub(super) fn row_ui(
     };
     let dim = if bright_bar { theme::on_bar(theme::c().dim) } else { theme::c().dim };
     let color = if bright_bar && !selected { theme::on_bar(color) } else { color };
+    // Git: what git ignores is dimmed; the rest may get a letter after the name.
+    let git = if e.is_up() { None } else { pane.git.mark(&e.path) };
+    let color = if git == Some(Mark::Ignored) && !selected { color.gamma_multiply(0.45) } else { color };
     let y = rect.center().y;
     let (c_name, c_size, c_date) = columns(rect, widths);
     match theme::icon_font(ui.ctx(), font.size) {
@@ -130,8 +158,14 @@ pub(super) fn row_ui(
     }
     let name_x = c_name.left() + name_indent(font.size);
     let suffix = if e.is_symlink { " ↗" } else { "" };
-    let (shown, truncated) = fit_name(ui, &e.name, suffix, e.is_dir, c_name.right() - name_x - 4.0, font);
+    // Room for the git letter in every row of a repository, so names line up.
+    let letter_w = if pane.git.marks.is_some() && crate::git::enabled() { small.size * 1.4 } else { 0.0 };
+    let (shown, truncated) = fit_name(ui, &e.name, suffix, e.is_dir, c_name.right() - name_x - 4.0 - letter_w, font);
     painter.with_clip_rect(c_name).text(pos2(name_x, y), Align2::LEFT_CENTER, shown, font.clone(), color);
+    if let Some((letter, c)) = git.and_then(git_letter) {
+        let c = if bright_bar { theme::on_bar(c) } else { c };
+        painter.with_clip_rect(c_name).text(pos2(c_name.right() - 4.0 - letter_w / 2.0, y), Align2::CENTER_CENTER, letter, small.clone(), c);
+    }
     // What it is, in short (the whole name too, when it doesn't fit).
     let r = if e.is_up() {
         r
@@ -140,6 +174,10 @@ pub(super) fn row_ui(
             ui.label(file_tip(e, truncated, pane.archive.is_some()));
             if stacked {
                 ui.label(egui::RichText::new(tr!("on-the-stack")).color(theme::c().accent));
+            }
+            if let Some(m) = git {
+                let c = git_letter(m).map_or(theme::c().dim, |(_, c)| c);
+                ui.label(egui::RichText::new(git_words(m)).color(c));
             }
         })
     };
@@ -151,6 +189,10 @@ pub(super) fn row_ui(
                 return tr!("a11y-up");
             }
             let stack = if stacked { format!(", {}", tr!("on-the-stack")) } else { String::new() };
+            let stack = match git {
+                Some(m) => format!("{stack}, {}", git_words(m)),
+                None => stack,
+            };
             format!("{}, {}{stack}", e.name, file_tip(e, false, pane.archive.is_some()).replace('\n', ", "))
         },
         Some(selected),

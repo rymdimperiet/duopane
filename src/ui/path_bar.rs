@@ -91,6 +91,14 @@ pub(super) fn path_bar(ui: &mut egui::Ui, pane: &mut Pane, idx: usize, active: b
                     ui.add_space(6.0);
                     ui.label(egui::RichText::new("★").color(theme::c().selected)).on_hover_text(tr!("bookmarked"));
                 }
+                // The git branch, inside a repository.
+                if let Some(branch) = pane.git.branch() {
+                    ui.add_space(10.0);
+                    if let Some(icons) = theme::icon_font(ui.ctx(), ui.style().text_styles[&egui::TextStyle::Body].size) {
+                        ui.label(egui::RichText::new("\u{f1d3}").font(icons).color(theme::c().dim));
+                    }
+                    ui.label(egui::RichText::new(branch).color(theme::c().dim)).on_hover_text(tr!("git-branch-tip"));
+                }
             });
         });
     let cut_now = out.content_size.x > out.inner_rect.width() + 0.5;

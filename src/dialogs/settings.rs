@@ -143,6 +143,15 @@ impl App {
                         self.dirty = true;
                     }
                     ui.end_row();
+                    ui.label(tr!("look-git"));
+                    if ui.checkbox(&mut self.settings.git_marks, tr!("look-git-marks")).on_hover_text(tr!("look-git-marks-tip")).changed() {
+                        crate::git::set_enabled(self.settings.git_marks);
+                        for p in &mut self.panes {
+                            p.refresh_git();
+                        }
+                        self.dirty = true;
+                    }
+                    ui.end_row();
                     ui.label("zoxide");
                     ui.vertical(|ui| {
                         let a = ui.checkbox(&mut self.settings.zoxide_in_go_to, tr!("look-zoxide-go-to")).on_hover_text(tr!("look-zoxide-go-to-tip"));
