@@ -10,7 +10,10 @@
 //! - `ui.rs`       – drawing the two panes and the bottom bars
 //! - `dialogs.rs`  – pop-up dialogs, "Go to" and the command palette
 //! - `commands.rs` – every command and its default shortcut (add your own here)
-//! - `pane.rs`     – one folder listing: entries, cursor, selection, sorting, history
+//! - `pane.rs`     – one folder listing: entries, loading, history. By topic in
+//!   `pane/`: `reading.rs` (folders, archives, flat view), `selection.rs`
+//!   (cursor, selecting, masks, quick find), `sorting.rs`, `sizes.rs` (folder
+//!   sizes, free space), `tests.rs`
 //! - `fs_ops.rs`   – copy / move / delete / pack / unpack, run in the background with progress
 //! - `archive.rs`  – ZIP and TAR(.GZ) packing, unpacking and listing
 //! - `settings.rs` – the settings file (bookmarks, key bindings, custom commands)
