@@ -18,7 +18,9 @@
 //! - `lister.rs`   – the F3 viewer (text, pictures, PDF, music, video); loading in
 //!   `lister_load.rs`, playback in `media.rs`, web pages via `html.rs`, the
 //!   picture strip along its top in `thumbs.rs`, the list of songs beside
-//!   the music player in `playlist.rs`
+//!   the music player in `playlist.rs`. By topic in `lister/`: `keys.rs`,
+//!   `find.rs`, `text.rs` (text, Markdown, minimap), `pictures.rs` (pictures,
+//!   PDFs), `player.rs` (music, video), `tests.rs`
 //! - `rename.rs`   – batch rename patterns ([N], [E], [C], ...) and clash checks
 //! - `fuzzy.rs`    – the fuzzy matcher used by "Go to" and the command palette
 //! - `search.rs`   – finding files (plocate + a live walk); the dialog is `search_ui.rs`
