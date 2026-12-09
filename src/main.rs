@@ -8,7 +8,10 @@
 //!   `palette.rs` (palette, Go to, keys), `programs.rs` (opening files, editor,
 //!   terminal, custom commands), `look.rs` (settings, schemes, text size)
 //! - `ui.rs`       – drawing the two panes and the bottom bars
-//! - `dialogs.rs`  – pop-up dialogs, "Go to" and the command palette
+//! - `dialogs.rs`  – pop-up dialogs: the shared look and the smaller ones. By
+//!   topic in `dialogs/`: `settings.rs` (F12), `batch_rename.rs`, `palette.rs`
+//!   (command palette, Go to), `conflict.rs` (overwrite?), `menu.rs` (right
+//!   click), `about.rs` (welcome, About), `tests.rs`
 //! - `commands.rs` – every command and its default shortcut (add your own here)
 //! - `pane.rs`     – one folder listing: entries, loading, history. By topic in
 //!   `pane/`: `reading.rs` (folders, archives, flat view), `selection.rs`
