@@ -31,7 +31,7 @@ impl App {
             let r = CmdRef::Builtin(i);
             base.push(PaletteItem { title: c.title.to_string(), detail: self.keys_for(r), target: PaletteTarget::Cmd(r), boost: 0 });
         }
-        for (i, c) in self.settings.custom_commands.iter().enumerate() {
+        for (i, c) in self.settings.custom_commands.iter().enumerate().filter(|(_, c)| !c.off) {
             let r = CmdRef::Custom(i);
             base.push(PaletteItem { title: c.title.clone(), detail: self.keys_for(r), target: PaletteTarget::Cmd(r), boost: 0 });
         }

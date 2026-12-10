@@ -29,6 +29,9 @@ pub struct CustomCommand {
     /// Run in a terminal window (for commands that ask questions).
     #[serde(default, skip_serializing_if = "is_false")]
     pub terminal: bool,
+    /// Turned off: kept, but not in the palette, and its keys do nothing.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub off: bool,
 }
 
 fn is_false(b: &bool) -> bool {

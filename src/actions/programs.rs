@@ -200,21 +200,45 @@ impl App {
     /// Runs one of the user's own commands from the settings file: in the
     /// background (see `custom.rs`), or in a terminal window with `terminal`.
     pub(crate) fn run_custom(&mut self, i: usize) {
-        let Some(c) = self.settings.custom_commands.get(i).cloned() else { return };
-        let pane = &self.panes[self.active];
-        let cx = crate::custom::Context {
-            path: self.cursor_item().map(|e| e.path).unwrap_or_default(),
-            dir: pane.path.clone(),
-            other: self.panes[self.other()].path.clone(),
-            selected: self.picked(),
-        };
+        let Some(c) = self.settings.custom_commands.get(i).cloned().filter(|c| !c.off) else { return };
+        let cx = self.custom_context();
         if c.each && cx.selected.is_empty() {
             return self.set_status(tr!("custom-nothing-picked", name = &c.title), true);
         }
         if self.custom_runs.iter().any(|r| r.index == i) {
             return self.set_status(tr!("custom-still-running", name = &c.title), true);
         }
-        let jobs = crate::custom::command_lines(&c.run, c.each, &cx)
+        let questions = crate::custom::distinct_questions(&c.run);
+        if questions.is_empty() {
+            return self.start_custom(i, cx, &Default::default());
+        }
+        // Asked first, with the answers given last time.
+        let remembered = self.state.answers.get(&c.title);
+        let answers = questions.iter().map(|q| q.take_answer(remembered.and_then(|r| r.get(q.label())))).collect();
+        self.modal = Some(crate::app::Modal::Ask { index: i, title: c.title, questions, answers, cx });
+    }
+
+    /// What a custom command run now would be given.
+    pub(crate) fn custom_context(&self) -> crate::custom::Context {
+        crate::custom::Context {
+            path: self.cursor_item().map(|e| e.path).unwrap_or_default(),
+            dir: self.panes[self.active].path.clone(),
+            other: self.panes[self.other()].path.clone(),
+            selected: self.picked(),
+        }
+    }
+
+    /// The answers to a custom command's questions: remembered, and the command run.
+    pub(crate) fn answered_custom(&mut self, i: usize, questions: &[crate::custom::Ask], answers: &[String], cx: crate::custom::Context) {
+        let Some(c) = self.settings.custom_commands.get(i) else { return };
+        let by_label: std::collections::BTreeMap<String, String> = questions.iter().zip(answers).map(|(q, a)| (q.label().to_string(), a.clone())).collect();
+        self.state.answers.insert(c.title.clone(), by_label.clone());
+        self.start_custom(i, cx, &by_label);
+    }
+
+    fn start_custom(&mut self, i: usize, cx: crate::custom::Context, answers: &std::collections::BTreeMap<String, String>) {
+        let Some(c) = self.settings.custom_commands.get(i).cloned() else { return };
+        let jobs = crate::custom::command_lines(&c.run, c.each, &cx, answers)
             .into_iter()
             .map(|(line, env)| {
                 let argv = if c.terminal {

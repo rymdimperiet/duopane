@@ -211,7 +211,10 @@ English and Swedish are built in. To change some wording, put those lines in
 
 Your own commands run any program on the files: from the command palette
 (Ctrl+Shift+P), or a key of their own. Make them in **Custom commands…**
-(in the palette, or the button in Settings). They run through `sh` with these
+(in the palette, or the button in Settings): it colours the placeholders
+and questions in the script, shows what the command asks as you write it, and
+the line it would run on the file under the cursor. Untick **Active** to put a
+command aside without losing it. They run through `sh` with these
 filled in, each one quoted, so names with spaces or quotes are safe:
 
 | | |
@@ -244,6 +247,42 @@ Some to start from:
 | Compare with other pane | `meld {dir} {other}` | |
 | Open in VS Code | `code {dir}` | |
 | Disk usage, browsable | `ncdu {dir}` | terminal |
+
+### Commands that ask first
+
+A command can ask a few things before it runs. Write the questions into the
+command, and Duopane shows a small dialog built from them:
+
+| | |
+|---|---|
+| `{check:Label:-x}` | a checkbox; ticked, it adds `-x` |
+| `{choose:Label:A\|B\|C}` | a dropdown; adds the one picked |
+| `{choose:Label:Plain=\|Big=-b}` | the same, showing the name before `=` and adding what comes after |
+| `{text:Label:default}` | something typed, quoted |
+| `{text:Label:default:-f}` | the same after `-f`, or nothing at all when left empty |
+
+What a checkbox or dropdown adds can use the placeholders above:
+`{check:Keep a copy:-o {stem}-copy.pdf}`. The dialog remembers your last
+answers for each command, so the next time Enter is enough; ↑ and ↓ change the
+dropdown that has the focus, and the command as it will run is shown below.
+With **once for each selected file** it asks once, for all of them.
+
+A print script for a large-format printer, as an example; each "either this or
+that" pair of options becomes one dropdown:
+
+```sh
+somprint.sh \
+  {choose:Paper:Sheet, long side across=|Sheet, short side across=-P|Roll, 44"=-R} \
+  {choose:Size:300 ppi=|Fit the page=-f|200 ppi=-p 200|150 ppi=-p 150} \
+  {choose:Colour:Perceptual=|Relative=-r|Relative, exact=-r -b} \
+  {text:More colour %::-s} \
+  {choose:Crop marks:None=|Open=-c open|Closed=-c closed} \
+  {check:Photo black:-k} \
+  {check:Just make a preview file:-n} \
+  {path}
+```
+
+The command box takes it as it is, with a `\` ending each line.
 
 In the settings file they look like this:
 

@@ -64,6 +64,8 @@ pub enum Modal {
     Output { title: String, out: String, err: String },
     /// Making and changing custom commands: a working copy, the one picked, its keys as typed.
     CustomCommands { list: Vec<crate::settings::CustomCommand>, at: usize, keys: String },
+    /// A custom command's own questions, before it runs (see `custom::Ask`).
+    Ask { index: usize, title: String, questions: Vec<crate::custom::Ask>, answers: Vec<String>, cx: crate::custom::Context },
     /// Colour scheme and fonts.
     Appearance { ui_filter: String, mono_filter: String },
     /// Pack files into an archive (Alt+F5).
@@ -396,7 +398,7 @@ impl App {
                 }
             }
         }
-        for (i, c) in self.settings.custom_commands.iter().enumerate() {
+        for (i, c) in self.settings.custom_commands.iter().enumerate().filter(|(_, c)| !c.off) {
             for k in &c.keys {
                 match Shortcut::parse(k) {
                     Some(s) => {

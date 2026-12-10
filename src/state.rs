@@ -53,6 +53,8 @@ pub struct State {
     pub sftp: Vec<String>,
     /// The default file manager before Duopane was made it, to go back to.
     pub previous_file_manager: Option<String>,
+    /// Custom command title -> its questions' last answers, by label.
+    pub answers: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 impl Default for State {
@@ -77,6 +79,7 @@ impl Default for State {
             masks: Vec::new(),
             sftp: Vec::new(),
             previous_file_manager: None,
+            answers: BTreeMap::new(),
         }
     }
 }

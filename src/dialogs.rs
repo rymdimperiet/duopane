@@ -20,6 +20,7 @@ mod settings;
 mod tests;
 use about::*;
 pub use conflict::*;
+use custom_commands::ask_ui;
 pub use menu::*;
 pub use palette::*;
 
@@ -248,6 +249,20 @@ impl App {
             }
             Modal::CustomCommands { list, at, keys } => {
                 close = self.custom_commands_dialog(ctx, list, at, keys);
+            }
+            Modal::Ask { index, title, questions, answers, cx } => {
+                let line = self.settings.custom_commands.get(*index).map(|c| {
+                    let lines = crate::custom::command_lines(&c.run, c.each, cx, &questions.iter().zip(answers.iter()).map(|(q, a)| (q.label().to_string(), a.clone())).collect());
+                    let more = lines.len().saturating_sub(1);
+                    let first = lines.into_iter().next().map(|l| crate::custom::display_line(&l.0)).unwrap_or_default();
+                    if more > 0 { format!("{first}\n{}", tr!("custom-ask-more", count = more)) } else { first }
+                });
+                let what = (!cx.selected.is_empty()).then(|| crate::app::describe(&cx.selected));
+                let run;
+                (close, run) = ask_ui(ctx, title, what, questions, answers, line.as_deref().unwrap_or_default());
+                if run {
+                    self.answered_custom(*index, questions, answers, cx.clone());
+                }
             }
             Modal::Output { title, out, err } => {
                 let (enter, esc) = enter_esc(ctx);
