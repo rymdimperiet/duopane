@@ -133,6 +133,16 @@ pub fn contrast(a: Color32, b: Color32) -> f32 {
     (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
 
+/// `base`, or if it's too close to `from` to tell apart, moved toward
+/// `toward` just until it isn't (or all the way, if even that's too close).
+pub fn stand_apart(base: Color32, from: Color32, toward: Color32, min: f32) -> Color32 {
+    let mix = |t: f32| {
+        let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+        Color32::from_rgb(m(base.r(), toward.r()), m(base.g(), toward.g()), m(base.b(), toward.b()))
+    };
+    (0..=40).map(|i| mix(i as f32 / 40.0)).find(|c| contrast(*c, from) >= min).unwrap_or(toward)
+}
+
 pub fn parse_hex(s: &str) -> Option<Color32> {
     let s = s.trim().trim_start_matches('#');
     if s.len() != 6 {
@@ -165,6 +175,38 @@ pub fn scheme_in_use(s: &Settings) -> crate::schemes::Scheme {
     scheme
 }
 
+/// How far buttons and text boxes, and check boxes and slider tracks, stand
+/// apart from a dialog's background (contrast ratios).
+pub const WIDGET_CONTRAST: f32 = 1.25;
+pub const BOX_CONTRAST: f32 = 1.5;
+
+/// Buttons and drop-downs, check boxes, and text boxes: the scheme's colours
+/// where they stand apart from a dialog's background, otherwise close ones
+/// that do. Buttons and boxes go toward the text colour; text boxes further
+/// the way the scheme already has them, lighter or darker than the dialog.
+pub fn widget_colours(th: &Theme) -> (Color32, Color32, Color32) {
+    let away = if luminance(th.pane) >= luminance(th.header) { Color32::WHITE } else { Color32::BLACK };
+    (
+        stand_apart(th.cursor_inactive, th.header, th.text, WIDGET_CONTRAST),
+        check_boxes(th),
+        stand_apart(th.pane, th.header, away, WIDGET_CONTRAST),
+    )
+}
+
+/// Check boxes stand apart from the dialog, and their check mark (the text
+/// colour) from them: a scheme whose boxes are the text colour (High
+/// Contrast's white) gets boxes just lighter or darker than the dialog.
+fn check_boxes(th: &Theme) -> Color32 {
+    let boxes = stand_apart(th.border, th.header, th.text, BOX_CONTRAST);
+    if contrast(boxes, th.text) >= MARK_CONTRAST {
+        return boxes;
+    }
+    stand_apart(th.header, th.header, th.text, BOX_CONTRAST)
+}
+
+/// How far a check mark stands apart from its box.
+pub const MARK_CONTRAST: f32 = 2.0;
+
 pub fn apply(ctx: &egui::Context, s: &Settings) {
     let scheme = scheme_in_use(s);
     let mut th = scheme.theme;
@@ -191,8 +233,14 @@ pub fn apply(ctx: &egui::Context, s: &Settings) {
     v.window_stroke.color = th.border;
     v.override_text_color = Some(th.text);
     v.widgets.noninteractive.bg_stroke.color = th.border;
-    v.widgets.inactive.weak_bg_fill = th.cursor_inactive;
-    v.widgets.inactive.bg_fill = th.border; // also slider tracks and checkboxes
+    // Buttons, drop-downs, text boxes and check boxes stand apart from the
+    // dialog (or key bar) they're in: many schemes give buttons the dialog's
+    // own colour, and they only showed under the mouse.
+    let (button, boxes, field) = widget_colours(&th);
+    v.widgets.inactive.weak_bg_fill = button;
+    v.widgets.inactive.bg_fill = boxes; // also slider tracks and checkboxes
+    v.widgets.inactive.fg_stroke.color = th.text; // check marks, drop-down arrows
+    v.text_edit_bg_color = Some(field);
     v.widgets.hovered.weak_bg_fill = highlight;
     v.widgets.hovered.bg_fill = highlight;
     v.widgets.active.weak_bg_fill = highlight;
@@ -664,5 +712,25 @@ mod tests {
         s.color_file_types = false;
         apply(&ctx, &s);
         assert_eq!(own("scene.blend"), None, "colouring turned off");
+    }
+
+    /// In every built-in scheme, buttons, check boxes and text boxes can be
+    /// told from the dialog behind them; colours that already could are kept.
+    #[test]
+    fn widgets_stand_apart_from_dialogs() {
+        for sc in crate::schemes::all().iter().filter(|s| s.file.is_none()) {
+            let th = &sc.theme;
+            let (button, boxes, field) = widget_colours(th);
+            assert!(contrast(button, th.header) >= WIDGET_CONTRAST, "{}: buttons", sc.name);
+            assert!(contrast(boxes, th.header) >= BOX_CONTRAST, "{}: check boxes", sc.name);
+            assert!(contrast(boxes, th.text) >= MARK_CONTRAST, "{}: check marks", sc.name);
+            // Text boxes only go as far as white or black.
+            assert!(contrast(field, th.header) >= WIDGET_CONTRAST || field == Color32::WHITE || field == Color32::BLACK, "{}: text boxes", sc.name);
+            if contrast(th.cursor_inactive, th.header) >= WIDGET_CONTRAST {
+                assert_eq!(button, th.cursor_inactive, "{}", sc.name);
+            }
+        }
+        let c = Color32::from_rgb(0x50, 0x50, 0x50);
+        assert_eq!(stand_apart(c, Color32::BLACK, Color32::WHITE, 1.25), c, "already apart");
     }
 }

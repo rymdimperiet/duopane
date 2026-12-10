@@ -34,7 +34,9 @@ pub(crate) fn dialog<'a>(ctx: &egui::Context, title: &str) -> egui::Window<'a> {
     egui::Window::new(title.to_string())
         .id(egui::Id::unique("modal_dialog"))
         .collapsible(false)
-        .resizable(false)
+        // Sized to what's in it each time: all dialogs share this window, and
+        // a remembered size kept a narrow dialog as wide as the last wide one.
+        .auto_sized()
         .order(egui::Order::Foreground)
         .fade_in(false)
         .anchor(Align2::CENTER_TOP, vec2(0.0, dialog_top(ctx)))
@@ -92,14 +94,23 @@ fn enter_esc(ctx: &egui::Context) -> (bool, bool) {
     ctx.input_mut(|i| (i.consume_key(Modifiers::NONE, Key::Enter), i.consume_key(Modifiers::NONE, Key::Escape)))
 }
 
+/// Dims the window behind a dialog. The dimming also takes the pointer, so
+/// the panes below show no tooltips or hover marks while a dialog is up.
+pub(crate) fn dim_behind(ctx: &egui::Context) {
+    let screen = ctx.content_rect();
+    egui::Area::new(egui::Id::unique("dim")).order(egui::Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
+        ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(110));
+        ui.allocate_rect(screen, Sense::click());
+    });
+}
+
 impl App {
     pub(crate) fn modal_ui(&mut self, ctx: &egui::Context) {
         let Some(mut modal) = self.modal.take() else { return };
         // Dim the window behind the dialog (not behind the drive menu, which
         // marks the panes' places and is better read next to them).
         if !matches!(modal, Modal::Places(_) | Modal::RowMenu { .. }) {
-            ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("dim")))
-                .rect_filled(ctx.content_rect(), 0.0, Color32::from_black_alpha(110));
+            dim_behind(ctx);
         }
 
         let mut close = false;

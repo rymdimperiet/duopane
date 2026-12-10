@@ -265,3 +265,46 @@ fn conflict_dialog_keys() {
     // Compare can't run on files that don't exist, so nothing happens.
     assert_eq!(press(&[Key::ArrowDown, Key::ArrowRight, Key::Enter]), None);
 }
+
+/// While a dialog is up, what's behind it isn't hovered, so it shows no tooltips.
+#[test]
+fn nothing_behind_a_dialog_is_hovered() {
+    let ctx = egui::Context::default();
+    let at = pos2(50.0, 50.0);
+    for dimmed in [false, true] {
+        let mut hovered = false;
+        for _ in 0..3 {
+            let input = egui::RawInput { events: vec![egui::Event::PointerMoved(at)], ..Default::default() };
+            ctx.run_ui(input, |root| {
+                egui::CentralPanel::default().show(root, |ui| {
+                    let r = ui.put(egui::Rect::from_center_size(at, vec2(80.0, 30.0)), egui::Button::new("row")).on_hover_text("tip");
+                    hovered = r.hovered();
+                });
+                if dimmed {
+                    dim_behind(&ctx);
+                }
+            })
+            .drop_without_applying_deltas();
+        }
+        assert_eq!(hovered, !dimmed, "dimmed: {dimmed}");
+    }
+}
+
+/// Each dialog is as wide as its contents, even after a wider one.
+#[test]
+fn a_dialog_isnt_as_wide_as_the_last_one() {
+    let ctx = egui::Context::default();
+    let width = |w: f32| {
+        for _ in 0..3 {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(1600.0, 900.0))), ..Default::default() };
+            ctx.run_ui(input, |_| {
+                dialog(&ctx, "t").show(&ctx, |ui| ui.set_width(w));
+            })
+            .drop_without_applying_deltas();
+        }
+        ctx.memory(|m| m.area_rect(egui::Id::unique("modal_dialog"))).unwrap().width()
+    };
+    let wide = width(1100.0);
+    let narrow = width(520.0);
+    assert!(wide > 1100.0 && narrow < 600.0, "{wide} then {narrow}");
+}
