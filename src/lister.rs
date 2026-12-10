@@ -184,6 +184,9 @@ struct Scroll {
     /// The scale a picture was drawn at last frame (0 before the first), to
     /// notice a zoom and keep the right spot in place.
     scale: f32,
+    /// How far the wheel has pushed past the bottom (or, below 0, the top) of
+    /// a PDF page; far enough turns the page.
+    past_end: f32,
 }
 
 impl Scroll {
@@ -353,6 +356,15 @@ impl Lister {
                                 self.zoom_by(0.8);
                             }
                         }
+                        if let Some(s) = self.strip.as_mut().filter(|s| s.pictures.len() > 1) {
+                            ui.separator();
+                            let secs = egui::DragValue::new(&mut s.delay).range(crate::settings::SLIDESHOW_MIN..=crate::settings::SLIDESHOW_MAX).speed(0.1).max_decimals(1).suffix(" s");
+                            crate::dialogs::number_field(ui, secs).on_hover_text(tr!("lister-slideshow-delay"));
+                            if ui.selectable_label(s.slideshow, format!("{}  S", tr!("lister-slideshow"))).on_hover_text(tr!("lister-slideshow-tip")).clicked() {
+                                s.slideshow = !s.slideshow;
+                                s.shown_at = None;
+                            }
+                        }
                         ui.separator();
                         for (m, label) in [(Mode::Hex, format!("{}  3", tr!("lister-hex"))), (Mode::Text, format!("{}  2", tr!("lister-text"))), (Mode::Auto, format!("{}  1", tr!("lister-preview")))] {
                             if ui.selectable_label(self.mode == m, label).clicked() && self.mode != m {
@@ -450,6 +462,17 @@ impl Lister {
                     }
                 }
             });
+        // The slideshow: on to the next picture when this one has had its time.
+        if action == ListerAction::None {
+            let showing = matches!(self.content, Content::Image { .. } | Content::Error(_));
+            if let Some(s) = self.strip.as_mut() {
+                match s.slideshow_due(ctx.input(|i| i.time), showing) {
+                    Ok(i) => action = ListerAction::Show(i),
+                    Err(Some(left)) => ctx.request_repaint_after(Duration::from_secs_f64(left)),
+                    Err(None) => {}
+                }
+            }
+        }
         action
     }
 

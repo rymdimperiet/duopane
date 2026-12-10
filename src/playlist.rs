@@ -4,19 +4,54 @@
 //! is looked up on a thread of its own, so a big folder shows at once.
 
 use eframe::egui::{self, pos2, vec2, Align2, Sense};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
+
+/// A number below `n`, random enough to shuffle songs (no need for a crate).
+fn random(n: usize) -> usize {
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
+    (h.finish() % n as u64) as usize
+}
 
 pub fn is_music(path: &Path) -> bool {
     let e = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     crate::lister_load::AUDIO_EXT.contains(&e.as_str())
 }
 
+/// What plays when a song ends (or on N).
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PlayMode {
+    /// Down the list, stopping after the last.
+    #[default]
+    InOrder,
+    /// Down the list, and round to the first again.
+    Repeat,
+    /// Every song once in a random order, then the same again in another.
+    Shuffle,
+}
+
+impl PlayMode {
+    /// The button's mode after this one (and R's).
+    pub fn next(self) -> PlayMode {
+        match self {
+            PlayMode::InOrder => PlayMode::Repeat,
+            PlayMode::Repeat => PlayMode::Shuffle,
+            PlayMode::Shuffle => PlayMode::InOrder,
+        }
+    }
+}
+
 pub struct Playlist {
     pub folder: PathBuf,
     pub tracks: Vec<PathBuf>,
     pub current: usize,
+    pub mode: PlayMode,
+    /// The songs played in this round of shuffling.
+    played: HashSet<PathBuf>,
     /// How long each song is (`None`: couldn't tell), as they come in.
     lengths: HashMap<PathBuf, Option<f64>>,
     rx: Option<mpsc::Receiver<(PathBuf, Option<f64>)>>,
@@ -26,7 +61,8 @@ pub struct Playlist {
 
 impl Playlist {
     pub fn new(folder: PathBuf, tracks: Vec<PathBuf>, current: usize) -> Playlist {
-        let mut p = Playlist { folder, tracks, current, lengths: HashMap::new(), rx: None, reveal: true };
+        let played = tracks.get(current).cloned().into_iter().collect();
+        let mut p = Playlist { folder, tracks, current, mode: PlayMode::default(), played, lengths: HashMap::new(), rx: None, reveal: true };
         p.look_up();
         p
     }
@@ -38,8 +74,35 @@ impl Playlist {
         self.tracks = tracks;
         self.current = current;
         self.reveal = true;
+        if let Some(t) = self.tracks.get(current) {
+            self.played.insert(t.clone());
+        }
         if added && self.rx.is_none() {
             self.look_up();
+        }
+    }
+
+    /// The song to play after this one, by the play mode: none after the
+    /// last when playing in order.
+    pub fn next(&mut self) -> Option<usize> {
+        let n = self.tracks.len();
+        match self.mode {
+            PlayMode::InOrder => (self.current + 1 < n).then_some(self.current + 1),
+            PlayMode::Repeat => (n > 1).then(|| (self.current + 1) % n),
+            PlayMode::Shuffle => {
+                if n < 2 {
+                    return None;
+                }
+                let left = |p: &Playlist| (0..n).filter(|&i| i != p.current && !p.played.contains(&p.tracks[i])).collect::<Vec<_>>();
+                let mut left = left(self);
+                if left.is_empty() {
+                    // All played: another round, with every song in it again
+                    // (only not the one playing now straight after itself).
+                    self.played.clear();
+                    left = (0..n).filter(|&i| i != self.current).collect();
+                }
+                Some(left[random(left.len())])
+            }
         }
     }
 
@@ -194,5 +257,40 @@ mod tests {
         frame(&mut list, vec![egui::Event::PointerMoved(at), button(true)]);
         assert_eq!(frame(&mut list, vec![button(false)]), Some(0));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// In order stops after the last song, Repeat goes round, and Shuffle
+    /// plays every song once before any comes again.
+    #[test]
+    fn play_modes() {
+        let tracks: Vec<PathBuf> = (0..6).map(|i| PathBuf::from(format!("/m/{i}.flac"))).collect();
+        let mut p = Playlist { folder: "/m".into(), tracks: tracks.clone(), current: 4, mode: PlayMode::InOrder, played: HashSet::new(), lengths: HashMap::new(), rx: None, reveal: false };
+        assert_eq!(p.next(), Some(5));
+        p.current = 5;
+        assert_eq!(p.next(), None, "in order: stops after the last");
+        p.mode = PlayMode::Repeat;
+        assert_eq!(p.next(), Some(0), "repeat: round to the first");
+        p.mode = PlayMode::Shuffle;
+        p.update(tracks.clone(), 0);
+        for round in 0..3 {
+            let mut heard = vec![p.current];
+            for _ in 1..tracks.len() {
+                let i = p.next().unwrap();
+                assert!(!heard.contains(&i), "round {round}: {i} again in {heard:?}");
+                heard.push(i);
+                p.update(tracks.clone(), i);
+            }
+            heard.sort();
+            assert_eq!(heard, (0..6).collect::<Vec<_>>(), "round {round}: every song once");
+            // On into the next round, never the song that just played.
+            let last = p.current;
+            let i = p.next().unwrap();
+            assert_ne!(i, last);
+            p.update(tracks.clone(), i);
+        }
+        p.update(vec![tracks[0].clone()], 0);
+        assert_eq!(p.next(), None, "one song: nothing to shuffle to");
+        assert_eq!(PlayMode::Shuffle.next(), PlayMode::InOrder);
+        assert_eq!(serde_json::to_string(&PlayMode::InOrder).unwrap(), "\"inorder\"");
     }
 }

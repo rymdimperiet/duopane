@@ -103,6 +103,10 @@ pub struct Settings {
     pub lister_strip: bool,
     /// Lister: a minimap of the whole text down the right-hand side (M).
     pub lister_map: bool,
+    /// Lister: seconds each picture shows for in the slideshow (S).
+    pub slideshow_secs: f32,
+    /// Lister: how the music player goes on when a song ends.
+    pub play_mode: crate::playlist::PlayMode,
     /// Rows the file lists scroll for a notch of the mouse wheel.
     pub wheel_rows: u32,
     /// Alternate the brightness of rows in the file lists.
@@ -159,6 +163,12 @@ pub struct ColumnWidths {
     pub date: Option<f32>,
 }
 
+/// Seconds a picture shows for in the slideshow, unless set otherwise, and
+/// the range it can be set in.
+pub const SLIDESHOW_DEFAULT: f32 = 4.0;
+pub const SLIDESHOW_MIN: f32 = 0.5;
+pub const SLIDESHOW_MAX: f32 = 600.0;
+
 /// The range of the "Row contrast" slider, in percent.
 pub const STRIPE_MIN: f32 = 1.0;
 pub const STRIPE_MAX: f32 = 30.0;
@@ -178,6 +188,8 @@ impl Default for Settings {
             lister_wrap: false,
             lister_strip: true,
             lister_map: true,
+            slideshow_secs: SLIDESHOW_DEFAULT,
+            play_mode: Default::default(),
             wheel_rows: 3,
             striped_rows: true,
             color_file_types: true,

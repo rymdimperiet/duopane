@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// How far the wheel pushes on past the end of a PDF page to turn it, in
+/// points: one notch (a line of wheel counts as this much).
+const WHEEL_TURN: f32 = 40.0;
+
 impl Lister {
     pub(super) fn zoom_by(&mut self, f: f32) {
         let base = self.zoom.unwrap_or(self.fit);
@@ -85,6 +89,14 @@ impl Lister {
         if pressed(Key::P) {
             return ListerAction::Prev;
         }
+        // The slideshow starts and stops.
+        if let Some(s) = self.strip.as_mut().filter(|s| s.pictures.len() > 1) {
+            if pressed(Key::S) {
+                s.slideshow = !s.slideshow;
+                s.shown_at = None;
+                return ListerAction::None;
+            }
+        }
         for (k, m) in [(Key::Num1, Mode::Auto), (Key::Num2, Mode::Text), (Key::Num3, Mode::Hex)] {
             if pressed(k) && self.mode != m {
                 self.reopen(m);
@@ -122,6 +134,11 @@ impl Lister {
                 if pressed(Key::ArrowRight) {
                     m.player.seek(p + 5.0);
                 }
+                if pressed(Key::R) {
+                    if let Some(p) = self.playlist.as_mut() {
+                        p.mode = p.mode.next();
+                    }
+                }
                 if pressed(Key::ArrowUp) {
                     *volume = (*volume + 0.1).min(1.0);
                     m.player.set_volume(*volume);
@@ -150,6 +167,38 @@ impl Lister {
                     } else {
                         s.by(vec2(0.0, -s.step().y));
                     }
+                }
+                // The wheel too, once it pushes on past the end: a notch more
+                // than it took to get there, so reaching the end doesn't turn
+                // the page by itself.
+                let wheel: f32 = ctx.input(|i| {
+                    i.events
+                        .iter()
+                        .map(|e| match e {
+                            egui::Event::MouseWheel { unit, delta, modifiers, .. } if !modifiers.ctrl && !modifiers.command => match unit {
+                                egui::MouseWheelUnit::Point => delta.y,
+                                egui::MouseWheelUnit::Line => delta.y * WHEEL_TURN,
+                                egui::MouseWheelUnit::Page => delta.y * WHEEL_TURN * 10.0,
+                            },
+                            _ => 0.0,
+                        })
+                        .sum()
+                });
+                if wheel < 0.0 && s.at_bottom() && pdf.page < pdf.pages {
+                    s.past_end = s.past_end.max(0.0) - wheel;
+                    if s.past_end >= WHEEL_TURN {
+                        pdf.page += 1;
+                        s.past_end = 0.0;
+                    }
+                } else if wheel > 0.0 && s.at_top() && pdf.page > 1 {
+                    s.past_end = s.past_end.min(0.0) - wheel;
+                    if s.past_end <= -WHEEL_TURN {
+                        pdf.page -= 1;
+                        s.past_end = 0.0;
+                        s.want = Some(vec2(s.offset.x, f32::MAX)); // its bottom
+                    }
+                } else if wheel != 0.0 {
+                    s.past_end = 0.0;
                 }
                 // Shift+← / → scroll sideways when zoomed in wider than the window.
                 if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::ArrowRight)) {

@@ -39,6 +39,13 @@ pub struct Strip {
     rx: mpsc::Receiver<(PathBuf, Option<ColorImage>)>,
     /// Scroll the one shown into the middle on the next frame.
     center: bool,
+    /// The slideshow (S) is running.
+    pub slideshow: bool,
+    /// Seconds each picture shows for in the slideshow.
+    pub delay: f32,
+    /// When the picture showing now appeared (egui's clock): the slideshow
+    /// counts from there, so a slow one to load still gets its time.
+    pub shown_at: Option<f64>,
 }
 
 impl Strip {
@@ -54,7 +61,26 @@ impl Strip {
             tx,
             rx,
             center: true,
+            slideshow: false,
+            delay: crate::settings::SLIDESHOW_DEFAULT,
+            shown_at: None,
         }
+    }
+
+    /// The picture the slideshow goes on to now, if it's time: the next one,
+    /// round to the first after the last. `showing`: the current picture is
+    /// on screen (not still loading). Otherwise, how long until it's time.
+    pub fn slideshow_due(&mut self, now: f64, showing: bool) -> Result<usize, Option<f64>> {
+        if !self.slideshow || self.pictures.len() < 2 || !showing {
+            return Err(None);
+        }
+        let at = *self.shown_at.get_or_insert(now);
+        let left = at + self.delay as f64 - now;
+        if left > 0.0 {
+            return Err(Some(left));
+        }
+        self.shown_at = None;
+        Ok((self.current + 1) % self.pictures.len())
     }
 
     /// The same folder again (after N/P, or with files added): keeps the
@@ -63,6 +89,7 @@ impl Strip {
         self.pictures = pictures;
         self.current = current;
         self.center = true;
+        self.shown_at = None;
         let keep: std::collections::HashSet<&PathBuf> = self.pictures.iter().skip(current.saturating_sub(KEEP)).take(KEEP * 2).collect();
         self.thumbs.retain(|p, t| keep.contains(p) || matches!(t, Thumb::Waiting));
     }
@@ -273,5 +300,25 @@ mod tests {
         frame(&mut s, vec![button(true)]);
         let picked = frame(&mut s, vec![button(false)]);
         assert!(picked.is_some_and(|i| i > 0), "still at the start: {picked:?}");
+    }
+
+    /// The slideshow counts from when a picture shows (not while it loads),
+    /// moves on after the delay, and goes round to the first after the last.
+    #[test]
+    fn the_slideshow_waits_its_turn() {
+        let pictures: Vec<PathBuf> = (0..3).map(|i| PathBuf::from(format!("/p/{i}.jpg"))).collect();
+        let mut s = Strip::new("/p".into(), pictures.clone(), 1);
+        s.delay = 2.0;
+        assert_eq!(s.slideshow_due(10.0, true), Err(None), "not started");
+        s.slideshow = true;
+        assert_eq!(s.slideshow_due(10.0, false), Err(None), "still loading: not counting");
+        assert_eq!(s.slideshow_due(11.0, true), Err(Some(2.0)), "counts from here");
+        assert_eq!(s.slideshow_due(12.5, true), Err(Some(0.5)));
+        assert_eq!(s.slideshow_due(13.0, true), Ok(2));
+        s.update(pictures.clone(), 2);
+        assert_eq!(s.slideshow_due(13.5, true), Err(Some(2.0)), "the next one gets its own time");
+        assert_eq!(s.slideshow_due(15.5, true), Ok(0), "round to the first");
+        s.update(vec![pictures[0].clone()], 0);
+        assert_eq!(s.slideshow_due(20.0, true), Err(None), "one picture: nothing to show next");
     }
 }

@@ -710,3 +710,64 @@ fn resizing_keeps_the_top_line() {
     assert!(narrow < wide - 20.0 && narrow >= MAP_MIN_W - 1.0, "the map narrows with the window: {narrow} vs {wide}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The mouse wheel turns PDF pages once it pushes on past the end of one
+/// (here a page that fits, so there's nothing to scroll first), and back.
+#[test]
+fn the_wheel_turns_pdf_pages() {
+    if !lister_load::have("pdftoppm") || !lister_load::have("pdfinfo") {
+        return eprintln!("skipped: needs poppler");
+    }
+    let dir = std::env::temp_dir().join(format!("duopane-pdfwheel-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("pages.pdf");
+    std::fs::write(&path, crate::pdf_find::tests::test_pdf(&["One", "Two", "Three"])).unwrap();
+    let ctx = egui::Context::default();
+    let mut l = Lister::open(&path, Mode::Auto, false, Vec::new());
+    let mut vol = 1.0;
+    let mut frame = |l: &mut Lister, events: Vec<egui::Event>| {
+        // Wide and short, so the page is taller than the view.
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(500.0, 400.0))), events, ..Default::default() };
+        ctx.run_ui(input, |root| {
+            l.ui(root, &mut vol);
+        })
+        .drop_without_applying_deltas();
+        match &l.content {
+            Content::Pdf(p) => (p.page, p.tex.as_ref().is_some_and(|t| t.0 == p.page)),
+            _ => (0, false),
+        }
+    };
+    // Frames until the page asked for is on screen.
+    macro_rules! ready {
+        () => {
+            let t = std::time::Instant::now();
+            while !frame(&mut l, vec![]).1 {
+                assert!(t.elapsed() < Duration::from_secs(20), "the page never showed");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+    }
+    let notch = |dy: f32| vec![egui::Event::PointerMoved(pos2(250.0, 200.0)), egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: vec2(0.0, dy), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::NONE }];
+    ready!();
+    // Down: scrolls to the page's end first, without turning it there.
+    let mut notches = 0;
+    while frame(&mut l, notch(-1.0)).0 == 1 {
+        notches += 1;
+        for _ in 0..10 {
+            frame(&mut l, vec![]);
+        }
+        assert!(notches < 60, "never turned");
+    }
+    assert!(notches >= 2, "scrolled the page first ({notches} notches)");
+    ready!();
+    // Up from the top of page 2: back to page 1.
+    let mut notches = 0;
+    while frame(&mut l, notch(1.0)).0 == 2 {
+        notches += 1;
+        assert!(notches < 5, "never turned back");
+    }
+    assert_eq!(frame(&mut l, vec![]).0, 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+

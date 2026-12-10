@@ -910,6 +910,14 @@ impl App {
     /// Keeps what was changed in a viewer (volume, wrapping, strip, minimap)
     /// for the next one.
     fn keep_lister_settings(&mut self, volume: f32, l: &crate::lister::Lister) {
+        if let Some(s) = l.strip.as_ref().filter(|s| s.delay != self.settings.slideshow_secs) {
+            self.settings.slideshow_secs = s.delay;
+            self.dirty = true;
+        }
+        if let Some(p) = l.playlist.as_ref().filter(|p| p.mode != self.settings.play_mode) {
+            self.settings.play_mode = p.mode;
+            self.dirty = true;
+        }
         let (wrap, strip, map) = (l.wrap, l.show_strip, l.show_map);
         if volume != self.state.volume || wrap != self.settings.lister_wrap || strip != self.settings.lister_strip || map != self.settings.lister_map {
             self.state.volume = volume;
@@ -943,7 +951,7 @@ impl App {
             } else if action != crate::lister::ListerAction::None {
                 ctx.forget_all_images();
             }
-            if let Some((path, mode)) = App::detached_next(&d, &action) {
+            if let Some((path, mode)) = App::detached_next(&mut d, &action) {
                 let Detached { viewport, lister, folder, volume } = d;
                 let lister = self.new_lister(&path, mode, Some(lister), folder.as_ref());
                 d = Detached { viewport, lister, folder, volume };

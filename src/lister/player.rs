@@ -25,11 +25,9 @@ pub(super) fn media_ui(ui: &mut egui::Ui, ctx: &egui::Context, m: &mut MediaView
     }
     let mut new_volume = None;
     let mut play = None;
-    // Played to the end: on to the next song, if there is one.
+    // Played to the end: on to the next song by the play mode, if there is one.
     if std::mem::take(&mut m.player.ended) {
-        if let Some(l) = list.as_deref().filter(|l| l.current + 1 < l.tracks.len()) {
-            play = Some(l.current + 1);
-        }
+        play = list.as_deref_mut().and_then(|l| l.next());
     }
     let controls_h = 64.0;
     let full = ui.available_rect_before_wrap();
@@ -86,6 +84,25 @@ pub(super) fn media_ui(ui: &mut egui::Ui, ctx: &egui::Context, m: &mut MediaView
     let label = if m.player.playing { "⏸" } else { "▶" };
     if cui.add(egui::Button::new(egui::RichText::new(label).size(20.0)).min_size(vec2(40.0, 32.0))).clicked() {
         m.player.toggle();
+    }
+    // How it goes on when a song ends (R): an icon, with the words as its
+    // tooltip (and the words on the button if the icon font is missing).
+    if let Some(l) = list {
+        use crate::playlist::PlayMode;
+        let (icon, name) = match l.mode {
+            PlayMode::InOrder => (crate::icons::PLAY_IN_ORDER, tr!("lister-play-in-order")),
+            PlayMode::Repeat => (crate::icons::PLAY_REPEAT, tr!("lister-play-repeat")),
+            PlayMode::Shuffle => (crate::icons::PLAY_SHUFFLE, tr!("lister-play-shuffle")),
+        };
+        let text = match theme::icon_font(ctx, 20.0) {
+            Some(font) => egui::RichText::new(icon.to_string()).font(font),
+            None => egui::RichText::new(name.as_str()),
+        };
+        let r = cui.add(egui::Button::new(text).min_size(vec2(40.0, 32.0))).on_hover_text(format!("{name}  R\n{}", tr!("lister-play-mode-tip")));
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+        if r.clicked() {
+            l.mode = l.mode.next();
+        }
     }
     let pos = m.player.position();
     let dur = m.player.duration();

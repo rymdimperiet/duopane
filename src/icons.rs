@@ -5,6 +5,12 @@
 
 use crate::filetypes::Category;
 
+/// The music player's play modes (Material Design's, as players use them):
+/// repeat off for in order, repeat, and shuffle.
+pub const PLAY_IN_ORDER: char = '\u{f0457}';
+pub const PLAY_REPEAT: char = '\u{f0456}';
+pub const PLAY_SHUFFLE: char = '\u{f049f}';
+
 /// The icon for a list entry.
 pub fn icon(name: &str, is_dir: bool, executable: bool, is_symlink: bool) -> char {
     if is_dir {
