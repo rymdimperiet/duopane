@@ -43,7 +43,86 @@ done
 
 if [ "$REBUILD" = 1 ] && [ -d "$DEMO" ]; then
     # Only ever delete a folder this script made.
-    # textpdf PATH DAYS_AGO TITLE LINE…: a one-page PDF with real text in it, so
+    if [ ! -f "$DEMO/.duopane-demo" ]; then
+        echo "$DEMO wasn't made by this script; not deleting it." >&2
+        exit 1
+    fi
+    # A Duopane still running there would write its settings back into the
+    # new demo when it closes; close it first.
+    for env in /proc/[0-9]*/environ; do
+        pid="${env#/proc/}"; pid="${pid%/environ}"
+        [ "$(cat "/proc/$pid/comm" 2>/dev/null)" = duopane ] || continue
+        if tr '\0' '\n' < "$env" 2>/dev/null | grep -qxF "HOME=$H"; then
+            echo "Closing the Duopane running in the demo …"
+            kill "$pid" 2>/dev/null || true
+            for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
+        fi
+    done
+    rm -rf "$DEMO"
+fi
+
+# ---- helpers -----------------------------------------------------------------
+
+# file PATH SIZE DAYS_AGO [TEXT]: a file of SIZE bytes (or with TEXT), dated DAYS_AGO
+# days back (fractions are fine: 0.1 is a couple of hours ago).
+file() {
+    local path="$H/$1" size="$2" days="$3"
+    mkdir -p "$(dirname "$path")"
+    if [ $# -ge 4 ]; then
+        printf '%s\n' "$4" > "$path"
+    else
+        truncate -s "$size" "$path" # sparse: takes no real disk space
+    fi
+    stamp "$1" "$days"
+}
+
+# stamp PATH DAYS_AGO: sets the modification time (DAYS_AGO may be a fraction).
+stamp() {
+    touch -d "@$(awk -v d="$2" -v now="$(date +%s)" 'BEGIN { printf "%d", now - d * 86400 }')" "$H/$1"
+}
+
+# Colours for the pictures: sky top, sky bottom, far hills, near hills, sun.
+PALETTES=(
+    "#2a1e3f #ff9a5a #6b3a5b #2b1a2e #ffe2b0"   # sunset
+    "#0b3a5c #6fc3df #2e5a6b #12303d #e8f6ff"   # ocean evening
+    "#8fb8de #f2e6c9 #6f8f5f #2f4a30 #fff8e0"   # forest morning
+    "#3b2c5a #f6c177 #7a4b5e #3a2438 #ffd9a0"   # golden dusk
+    "#9fb3c2 #eef2f4 #8a9aa6 #52616b #ffffff"   # mist
+    "#5d8bbf #f3d9b1 #c98b5a #8c5a3c #fff1d0"   # desert
+)
+PICS=0
+
+# ridge W H BASE AMP: the outline of a range of hills, as polygon points.
+ridge() {
+    local w=$1 h=$2 base=$3 amp=$4 pts="0,$h" x
+    for x in $(seq 0 $((w / 6)) "$w"); do
+        pts="$pts $x,$((base - amp + RANDOM % (2 * amp + 1)))"
+    done
+    echo "$pts $w,$((base - amp + RANDOM % (2 * amp + 1))) $w,$h"
+}
+
+# picture PATH WIDTH HEIGHT DAYS_AGO: a real picture (a simple landscape), so the
+# viewer has something to show. Drawn small and scaled up: soft and quick.
+picture() {
+    mkdir -p "$(dirname "$H/$1")"
+    if command -v magick >/dev/null; then
+        local top bot far near sun
+        read -r top bot far near sun <<< "${PALETTES[$((PICS % ${#PALETTES[@]}))]}"
+        PICS=$((PICS + 1))
+        local w=$(( $2 / 4 )) h=$(( $3 / 4 ))
+        local sx=$(( w / 5 + RANDOM % (w * 3 / 5) )) sy=$(( h * 2 / 5 + RANDOM % (h / 6) )) r=$(( h / 9 ))
+        magick -size "${w}x${h}" "gradient:$top-$bot" \
+            -fill "$sun" -draw "circle $sx,$sy $((sx + r)),$sy" -blur 0x2 \
+            -fill "$far" -draw "polygon $(ridge "$w" "$h" $((h * 62 / 100)) $((h / 12)))" \
+            -fill "$near" -draw "polygon $(ridge "$w" "$h" $((h * 80 / 100)) $((h / 14)))" \
+            -blur 0x0.6 -resize "${2}x${3}!" -attenuate 0.12 +noise Gaussian -quality 88 "$H/$1"
+    else
+        truncate -s $(( $2 * $3 / 3 )) "$H/$1"
+    fi
+    stamp "$1" "$4"
+}
+
+# textpdf PATH DAYS_AGO TITLE LINE…: a one-page PDF with real text in it, so
 # Find files and Ctrl+F in the viewer have something to find. Plain ASCII only.
 textpdf() {
     local path="$H/$1" days="$2" title="$3" line body
@@ -256,85 +335,6 @@ if [ "$OFFLINE" = 0 ] && command -v curl >/dev/null && [ ! -f "$MEDIA/complete" 
     } > "$MEDIA/CREDITS.md"
     if [ "$ok" = 1 ]; then touch "$MEDIA/complete"; else echo "Some downloads failed; run the script again to try those again." >&2; fi
 fi
-
-if [ ! -f "$DEMO/.duopane-demo" ]; then
-        echo "$DEMO wasn't made by this script; not deleting it." >&2
-        exit 1
-    fi
-    # A Duopane still running there would write its settings back into the
-    # new demo when it closes; close it first.
-    for env in /proc/[0-9]*/environ; do
-        pid="${env#/proc/}"; pid="${pid%/environ}"
-        [ "$(cat "/proc/$pid/comm" 2>/dev/null)" = duopane ] || continue
-        if tr '\0' '\n' < "$env" 2>/dev/null | grep -qxF "HOME=$H"; then
-            echo "Closing the Duopane running in the demo …"
-            kill "$pid" 2>/dev/null || true
-            for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
-        fi
-    done
-    rm -rf "$DEMO"
-fi
-
-# ---- helpers -----------------------------------------------------------------
-
-# file PATH SIZE DAYS_AGO [TEXT]: a file of SIZE bytes (or with TEXT), dated DAYS_AGO
-# days back (fractions are fine: 0.1 is a couple of hours ago).
-file() {
-    local path="$H/$1" size="$2" days="$3"
-    mkdir -p "$(dirname "$path")"
-    if [ $# -ge 4 ]; then
-        printf '%s\n' "$4" > "$path"
-    else
-        truncate -s "$size" "$path" # sparse: takes no real disk space
-    fi
-    stamp "$1" "$days"
-}
-
-# stamp PATH DAYS_AGO: sets the modification time (DAYS_AGO may be a fraction).
-stamp() {
-    touch -d "@$(awk -v d="$2" -v now="$(date +%s)" 'BEGIN { printf "%d", now - d * 86400 }')" "$H/$1"
-}
-
-# Colours for the pictures: sky top, sky bottom, far hills, near hills, sun.
-PALETTES=(
-    "#2a1e3f #ff9a5a #6b3a5b #2b1a2e #ffe2b0"   # sunset
-    "#0b3a5c #6fc3df #2e5a6b #12303d #e8f6ff"   # ocean evening
-    "#8fb8de #f2e6c9 #6f8f5f #2f4a30 #fff8e0"   # forest morning
-    "#3b2c5a #f6c177 #7a4b5e #3a2438 #ffd9a0"   # golden dusk
-    "#9fb3c2 #eef2f4 #8a9aa6 #52616b #ffffff"   # mist
-    "#5d8bbf #f3d9b1 #c98b5a #8c5a3c #fff1d0"   # desert
-)
-PICS=0
-
-# ridge W H BASE AMP: the outline of a range of hills, as polygon points.
-ridge() {
-    local w=$1 h=$2 base=$3 amp=$4 pts="0,$h" x
-    for x in $(seq 0 $((w / 6)) "$w"); do
-        pts="$pts $x,$((base - amp + RANDOM % (2 * amp + 1)))"
-    done
-    echo "$pts $w,$((base - amp + RANDOM % (2 * amp + 1))) $w,$h"
-}
-
-# picture PATH WIDTH HEIGHT DAYS_AGO: a real picture (a simple landscape), so the
-# viewer has something to show. Drawn small and scaled up: soft and quick.
-picture() {
-    mkdir -p "$(dirname "$H/$1")"
-    if command -v magick >/dev/null; then
-        local top bot far near sun
-        read -r top bot far near sun <<< "${PALETTES[$((PICS % ${#PALETTES[@]}))]}"
-        PICS=$((PICS + 1))
-        local w=$(( $2 / 4 )) h=$(( $3 / 4 ))
-        local sx=$(( w / 5 + RANDOM % (w * 3 / 5) )) sy=$(( h * 2 / 5 + RANDOM % (h / 6) )) r=$(( h / 9 ))
-        magick -size "${w}x${h}" "gradient:$top-$bot" \
-            -fill "$sun" -draw "circle $sx,$sy $((sx + r)),$sy" -blur 0x2 \
-            -fill "$far" -draw "polygon $(ridge "$w" "$h" $((h * 62 / 100)) $((h / 12)))" \
-            -fill "$near" -draw "polygon $(ridge "$w" "$h" $((h * 80 / 100)) $((h / 14)))" \
-            -blur 0x0.6 -resize "${2}x${3}!" -attenuate 0.12 +noise Gaussian -quality 88 "$H/$1"
-    else
-        truncate -s $(( $2 * $3 / 3 )) "$H/$1"
-    fi
-    stamp "$1" "$4"
-}
 
 if [ ! -f "$DEMO/.duopane-demo" ]; then
     echo "Building the demo folder in $DEMO …"
