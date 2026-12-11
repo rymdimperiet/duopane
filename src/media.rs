@@ -158,19 +158,18 @@ impl Player {
         if out.is_none() {
             error = Some(tr!("media-no-sound"));
         }
-        let native = !video && rodio::Decoder::new(BufReader::new(match File::open(path) {
-            Ok(f) => f,
-            Err(e) => {
-                return Player::failed(path, video, tr!("media-cant-open", error = e.to_string()));
-            }
-        }))
-        .map(|d| {
-            if info.duration.is_none() {
-                info.duration = d.total_duration().map(|d| d.as_secs_f64());
-            }
-            info.has_audio = true;
-        })
-        .is_ok();
+        if let Err(e) = File::open(path) {
+            return Player::failed(path, video, tr!("media-cant-open", error = e.to_string()));
+        }
+        let native = !video
+            && open_music(path)
+                .map(|d| {
+                    if info.duration.is_none() {
+                        info.duration = d.total_duration().map(|d| d.as_secs_f64());
+                    }
+                    info.has_audio = true;
+                })
+                .is_some();
         let mut frame_size = [0, 0];
         if video {
             if !ffmpeg || info.width == 0 {
@@ -264,16 +263,14 @@ impl Player {
         if let Some(out) = &self.out {
             let h = out.mixer();
             if self.native {
-                if let Ok(f) = File::open(&self.path) {
-                    if let Ok(dec) = rodio::Decoder::new(BufReader::new(f)) {
-                        let sink = Sink::connect_new(h);
-                        sink.set_volume(self.volume);
-                        sink.append(dec);
-                        if t > 0.0 {
-                            let _ = sink.try_seek(Duration::from_secs_f64(t));
-                        }
-                        self.sink = Some(sink);
+                if let Some(dec) = open_music(&self.path) {
+                    let sink = Sink::connect_new(h);
+                    sink.set_volume(self.volume);
+                    sink.append(dec);
+                    if t > 0.0 {
+                        let _ = sink.try_seek(Duration::from_secs_f64(t));
                     }
+                    self.sink = Some(sink);
                 }
             } else if self.info.has_audio && have("ffmpeg") {
                 let child = Command::new("ffmpeg")
@@ -428,6 +425,13 @@ impl Drop for Player {
     }
 }
 
+/// Opens music for in-process decoding. Made from the file itself, the decoder
+/// knows its length and that it can seek: from a plain reader it can only
+/// read on, so jumping back in an Ogg file silently did nothing.
+fn open_music(path: &Path) -> Option<rodio::Decoder<BufReader<File>>> {
+    rodio::Decoder::try_from(File::open(path).ok()?).ok()
+}
+
 pub fn fmt_time(t: f64) -> String {
     let t = t.max(0.0) as u64;
     if t >= 3600 {
@@ -478,5 +482,20 @@ mod tests {
         assert_eq!(all.len(), 4000);
         assert!(all.iter().all(|s| (-1.0..=1.0).contains(s)) && all.iter().any(|s| s.abs() > 0.1));
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// Jumping back in a song plays from there, not on from where it was.
+    #[test]
+    fn music_seeks_back() {
+        use rodio::Source;
+        let path = std::env::temp_dir().join(format!("duopane-media-back-{}.wav", std::process::id()));
+        wav(&path);
+        let all: Vec<rodio::Sample> = open_music(&path).unwrap().collect();
+        let mut dec = open_music(&path).unwrap();
+        let _: Vec<rodio::Sample> = dec.by_ref().take(3000).collect();
+        dec.try_seek(Duration::from_secs_f64(0.1)).unwrap();
+        let next: Vec<rodio::Sample> = dec.take(5).collect();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(next, all[800..805], "playing on from 3000 instead of going back to 800");
     }
 }
