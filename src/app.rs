@@ -137,6 +137,10 @@ pub struct App {
     pub state: crate::state::State,
     /// The settings and state files (see shared_file.rs).
     pub(crate) files: (crate::shared_file::SharedFile, crate::shared_file::SharedFile),
+    /// The custom commands, a file each (command_files.rs).
+    pub(crate) custom_commands: crate::command_files::Commands,
+    /// When the commands' folder was last looked at for changed files.
+    custom_checked: Instant,
     /// Another window or an editor changed the settings: apply them next frame.
     pub(crate) settings_merged: bool,
     pub(crate) commands: Vec<Command>,
@@ -221,6 +225,7 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, args: Vec<PathBuf>) -> Self {
         // Neither file yet: Duopane has never run here.
         let first_run = !Settings::file().exists() && !crate::state::State::file().exists();
+        let new_settings = !Settings::file().exists();
         let (settings, settings_error) = Settings::load();
         let mut state = crate::state::State::load();
         if first_run {
@@ -282,6 +287,8 @@ impl App {
             settings,
             state,
             files,
+            custom_commands: crate::command_files::Commands::load(crate::command_files::dir(), &[]),
+            custom_checked: Instant::now(),
             settings_merged: false,
             commands: commands::builtin(),
             bindings: HashMap::new(),
@@ -333,6 +340,12 @@ impl App {
             native_dragging: false,
             foreign_hover: false,
         };
+        // A new Duopane starts with an example command.
+        let dir = crate::command_files::dir();
+        if new_settings && !dir.exists() {
+            let _ = crate::command_files::move_in(&dir, &[crate::command_files::example()]);
+        }
+        app.take_in_old_commands();
         app.rebuild_bindings();
         if let Some(e) = settings_error {
             app.set_status(e, true);
@@ -398,7 +411,7 @@ impl App {
                 }
             }
         }
-        for (i, c) in self.settings.custom_commands.iter().enumerate().filter(|(_, c)| !c.off) {
+        for (i, c) in self.custom_commands.list.iter().enumerate().filter(|(_, c)| !c.off) {
             for k in &c.keys {
                 match Shortcut::parse(k) {
                     Some(s) => {
@@ -514,6 +527,63 @@ impl App {
         self.state.right_ascending = self.panes[1].ascending;
         self.state.left_then = self.panes[0].then;
         self.state.right_then = self.panes[1].then;
+    }
+
+    /// Moves the custom commands an older version kept in the settings file
+    /// into files of their own, then reads the commands' folder.
+    pub(crate) fn take_in_old_commands(&mut self) {
+        let old = std::mem::take(&mut self.settings.custom_commands);
+        let mut failed = Vec::new();
+        if !old.is_empty() {
+            match crate::command_files::move_in(&crate::command_files::dir(), &old) {
+                // Saved without them now (they're in the files), listed as they were.
+                Ok(names) => {
+                    let order = &mut self.settings.custom_command_order;
+                    for n in names {
+                        if !order.contains(&n) {
+                            order.push(n);
+                        }
+                    }
+                    self.dirty = true;
+                }
+                Err(e) => {
+                    self.set_status(tr!("custom-not-moved", error = e), true);
+                    self.settings.custom_commands = old.clone();
+                    failed = old;
+                }
+            }
+        }
+        self.custom_commands.reload(&self.settings.custom_command_order);
+        // Ones that couldn't be moved still work from the settings meanwhile.
+        self.custom_commands.list.extend(failed);
+    }
+
+    /// Commands' files added, changed or removed (copied in, edited, another
+    /// window): read again, at most once a second.
+    fn notice_command_files(&mut self) {
+        if self.custom_checked.elapsed() < Duration::from_secs(1) {
+            return;
+        }
+        self.custom_checked = Instant::now();
+        if self.custom_commands.changed_on_disk() {
+            self.custom_commands.reload(&self.settings.custom_command_order);
+            self.rebuild_bindings();
+        }
+    }
+
+    /// Writes the custom commands as edited (see command_files.rs).
+    pub(crate) fn save_custom_commands(&mut self, list: &[crate::settings::CustomCommand]) -> bool {
+        let r = self.custom_commands.save(list);
+        self.settings.custom_command_order = self.custom_commands.order();
+        self.rebuild_bindings();
+        self.dirty = true;
+        match r {
+            Ok(()) => true,
+            Err(e) => {
+                self.set_status(tr!("custom-edit-not-saved", error = e), true);
+                false
+            }
+        }
     }
 
     fn save_if_dirty(&mut self) {
@@ -1197,6 +1267,7 @@ impl eframe::App for App {
         if self.lister.is_some() {
             self.lister_frame(root);
             self.update_title(ctx);
+            self.notice_command_files();
             self.save_if_dirty();
             self.apply_merged_settings(ctx);
             return;
@@ -1213,6 +1284,7 @@ impl eframe::App for App {
             self.apply(ctx, a);
         }
         self.update_title(ctx);
+        self.notice_command_files();
         self.save_if_dirty();
         self.apply_merged_settings(ctx);
         let busy = self.job.is_some()

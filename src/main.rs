@@ -48,6 +48,7 @@
 //! - `update.rs`   – asks GitHub once a day whether a newer version is out
 //! - `zoxide.rs`   – Go to mixes in zoxide's folders; visits can be added to zoxide
 //! - `custom.rs`   – running the user's own commands (output, once per file, refresh)
+//! - `command_files.rs` – where they're kept: a file for each, in `commands/`
 //! - `git.rs`      – git marks on rows (changed, new, ignored) and the branch
 //! - `filetypes.rs` – which kind a file is (picture, music, archive…), for its colour
 //! - `i18n.rs`     – the text shown, looked up by key in `lang/*.ftl` (`tr`, `tr!`)
@@ -110,6 +111,7 @@ mod undo;
 mod update;
 mod zoxide;
 mod git;
+mod command_files;
 mod custom;
 
 #[cfg(test)]

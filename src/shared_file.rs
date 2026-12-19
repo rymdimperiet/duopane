@@ -136,6 +136,27 @@ mod tests {
     }
 
     #[test]
+    fn old_custom_commands_leave_the_settings_only_when_taken_out() {
+        let dir = fresh("old-commands");
+        let path = dir.join("settings.json");
+        fs::write(&path, r#"{ "editor": "nvim", "custom_commands": [{ "title": "Mine", "run": "echo mine" }] }"#).unwrap();
+        let loaded: Settings = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(loaded.custom_commands.len(), 1, "still read, to be moved");
+        let mut f = SharedFile::new(path.clone(), &loaded, &[], false);
+        // Not moved (say the folder couldn't be written): other changes keep them.
+        let mut s = loaded.clone();
+        s.font_size = 19.0;
+        f.save(&s).unwrap();
+        assert!(fs::read_to_string(&path).unwrap().contains("echo mine"));
+        // Moved: then they're left out, and the rest stays.
+        s.custom_commands.clear();
+        f.save(&s).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("custom_commands") && text.contains("nvim"), "{text}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn two_windows_keep_each_others_changes() {
         let dir = fresh("windows");
         let path = dir.join("settings.json");

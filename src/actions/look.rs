@@ -54,6 +54,8 @@ impl App {
         let (s, err) = Settings::load();
         self.files.0.reset(&s);
         self.settings = s;
+        self.take_in_old_commands();
+        self.rebuild_bindings();
         self.apply_settings(ctx);
         if let Some(e) = err {
             self.set_status(e, true);

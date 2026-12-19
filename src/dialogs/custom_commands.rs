@@ -290,7 +290,8 @@ pub(super) fn custom_commands_ui(ctx: &egui::Context, list: &mut Vec<CustomComma
                         ui.data_mut(|d| d.insert_temp(id, kept));
                     });
                     ui.add_space(8.0);
-                    for t in [tr!("custom-edit-placeholders"), tr!("custom-edit-questions")] {
+                    let dir = crate::app::tilde(&crate::command_files::dir());
+                    for t in [tr!("custom-edit-placeholders"), tr!("custom-edit-questions"), tr!("custom-edit-where", dir = dir)] {
                         ui.add(egui::Label::new(egui::RichText::new(t).small().color(theme::c().dim)).wrap());
                         ui.add_space(4.0);
                     }
@@ -326,10 +327,10 @@ impl App {
         let (close, save) = custom_commands_ui(ctx, list, at, keys, &cx, builtin);
         if save {
             // Commands with nothing to run are left out.
-            self.settings.custom_commands = list.iter().filter(|c| !c.run.trim().is_empty()).cloned().collect();
-            self.rebuild_bindings();
-            self.dirty = true;
-            self.set_status(tr!("custom-edit-saved"), false);
+            let list: Vec<CustomCommand> = list.iter().filter(|c| !c.run.trim().is_empty()).cloned().collect();
+            if self.save_custom_commands(&list) {
+                self.set_status(tr!("custom-edit-saved"), false);
+            }
         }
         close || save
     }

@@ -175,10 +175,6 @@ Everything else is in the file:
 "file_type_colors": [{ "extensions": "blend fbx", "color": "#ff8800" }],
 "editor": "nvim",
 "terminal": "foot",
-"custom_commands": [
-  { "title": "Open in VS Code", "run": "code {dir}", "keys": ["Ctrl+Shift+E"] },
-  { "title": "Compare with other pane", "run": "meld {dir} {other}" }
-],
 "lister_plugins": [
   { "name": "7-Zip", "extensions": ["7z", "rar"], "command": "7z l {file}", "output": "text" }
 ]
@@ -187,7 +183,7 @@ Everything else is in the file:
 - Keys are easiest to change in the command palette (Ctrl+Shift+P): F2 on a
   command, then the new key. Only changed keys are written to `key_bindings`;
   command ids are in `src/commands.rs`.
-- Custom commands are easier to make in their own dialog; see
+- Custom commands aren't in the settings file: each is a file of its own; see
   [Custom commands](#custom-commands) below.
 - Lister plugins print text or a PNG/JPEG (`"output": "image"`).
 - Colour keys are listed in `src/theme.rs`.
@@ -284,15 +280,29 @@ somprint.sh \
 
 The command box takes it as it is, with a `\` ending each line.
 
-In the settings file they look like this:
+### Where they're kept
 
-```json
-"custom_commands": [
-  { "title": "Convert to MP3", "run": "ffmpeg -n -i {path} -q:a 2 {stem}.mp3", "each": true },
-  { "title": "How big?", "run": "du -sh {selected}", "show_output": true, "keys": ["Ctrl+Shift+D"] },
-  { "title": "Disk usage, browsable", "run": "ncdu {dir}", "terminal": true }
-]
+Each command is a file of its own in `~/.config/duopane/commands/`, named after
+it (`Convert to MP3.sh`), so they're easy to copy to another computer, keep in
+git or give to someone. Copy them into that folder and they're there, no restart
+needed. A file is the command as it runs, after a few lines that say how:
+
+```sh
+# Duopane command: Convert to MP3
+# Keys: Ctrl+Alt+M
+# Options: each, output, terminal, off
+#
+ffmpeg -n -i {path} -q:a 2 {stem}.mp3
 ```
+
+Every header line but the first can be left out (`each` is once for each
+selected file, `output` shows what it prints, `off` turns it off), and a file
+without them works too, its name being the title. Edit them in the dialog or in
+an editor: a file changed outside Duopane is never written over (what you save
+in the dialog goes beside it, "Convert to MP3 (2).sh"), and a removed command's
+file goes to the trash. The order they're listed in is kept in the settings file.
+Commands that older versions kept in the settings file are moved into files of
+their own the first time.
 
 The same values are also in the environment, for scripts: `DUOPANE_PATH`,
 `DUOPANE_SELECTED` (one per line), `DUOPANE_NAME`, `DUOPANE_STEM`, `DUOPANE_DIR`

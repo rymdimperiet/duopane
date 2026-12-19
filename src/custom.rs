@@ -1,4 +1,4 @@
-//! Running the user's own commands (`custom_commands` in the settings file).
+//! Running the user's own commands (kept as files: see command_files.rs).
 //!
 //! A command runs through `sh` on a thread of its own, once for all the
 //! selected files or once for each. What it prints is kept, so a failure can

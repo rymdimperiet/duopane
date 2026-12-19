@@ -32,6 +32,9 @@ pub struct CustomCommand {
     /// Turned off: kept, but not in the palette, and its keys do nothing.
     #[serde(default, skip_serializing_if = "is_false")]
     pub off: bool,
+    /// The file it's kept in (see command_files.rs); none for a new one.
+    #[serde(skip)]
+    pub file: Option<PathBuf>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -150,7 +153,13 @@ pub struct Settings {
     pub zoxide_add_visits: bool,
     /// Override default shortcuts: command id -> list of keys, e.g. "copy": ["F5", "Ctrl+Shift+C"].
     pub key_bindings: BTreeMap<String, Vec<String>>,
+    /// Only read: older versions kept the custom commands here. They're moved
+    /// into files of their own at start (command_files.rs), then left out.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub custom_commands: Vec<CustomCommand>,
+    /// The custom commands' files, in the order they're listed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub custom_command_order: Vec<String>,
     /// Extra viewers for the lister (F3), tried before the built-in ones.
     pub lister_plugins: Vec<ListerPlugin>,
 }
@@ -218,11 +227,8 @@ impl Default for Settings {
                 output: "image".into(),
                 syntax: String::new(),
             }],
-            custom_commands: vec![CustomCommand {
-                title: "Open this folder in the system file browser".into(),
-                run: "xdg-open {dir}".into(),
-                ..CustomCommand::default()
-            }],
+            custom_commands: Vec::new(),
+            custom_command_order: Vec::new(),
         }
     }
 }

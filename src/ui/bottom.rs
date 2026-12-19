@@ -46,7 +46,7 @@ impl App {
                     CmdRef::Builtin(i) => short_label(self.commands[i].id).unwrap_or_else(|| {
                         self.commands[i].title.trim_end_matches('…').to_string()
                     }),
-                    CmdRef::Custom(i) => self.settings.custom_commands.get(i).map(|c| c.title.clone()).unwrap_or_default(),
+                    CmdRef::Custom(i) => self.custom_commands.list.get(i).map(|c| c.title.clone()).unwrap_or_default(),
                 };
                 entries.push((sc.label(), label, cmd));
             }

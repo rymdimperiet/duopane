@@ -31,7 +31,7 @@ impl App {
             let r = CmdRef::Builtin(i);
             base.push(PaletteItem { title: c.title.to_string(), detail: self.keys_for(r), target: PaletteTarget::Cmd(r), boost: 0 });
         }
-        for (i, c) in self.settings.custom_commands.iter().enumerate().filter(|(_, c)| !c.off) {
+        for (i, c) in self.custom_commands.list.iter().enumerate().filter(|(_, c)| !c.off) {
             let r = CmdRef::Custom(i);
             base.push(PaletteItem { title: c.title.clone(), detail: self.keys_for(r), target: PaletteTarget::Cmd(r), boost: 0 });
         }
@@ -68,7 +68,7 @@ impl App {
     pub(super) fn command_title(&self, c: CmdRef) -> String {
         match c {
             CmdRef::Builtin(i) => self.commands[i].title.clone(),
-            CmdRef::Custom(i) => self.settings.custom_commands.get(i).map(|c| c.title.clone()).unwrap_or_default(),
+            CmdRef::Custom(i) => self.custom_commands.list.get(i).map(|c| c.title.clone()).unwrap_or_default(),
         }
     }
 
@@ -79,7 +79,7 @@ impl App {
                 let cmd = &self.commands[i];
                 self.settings.key_bindings.get(cmd.id).cloned().unwrap_or_else(|| cmd.keys.iter().map(|k| k.to_string()).collect())
             }
-            CmdRef::Custom(i) => self.settings.custom_commands.get(i).map(|c| c.keys.clone()).unwrap_or_default(),
+            CmdRef::Custom(i) => self.custom_commands.list.get(i).map(|c| c.keys.clone()).unwrap_or_default(),
         }
     }
 
@@ -96,8 +96,10 @@ impl App {
                 };
             }
             CmdRef::Custom(i) => {
-                if let Some(cc) = self.settings.custom_commands.get_mut(i) {
+                let mut list = self.custom_commands.list.clone();
+                if let Some(cc) = list.get_mut(i) {
                     cc.keys = keys.unwrap_or_default();
+                    self.save_custom_commands(&list);
                 }
             }
         }

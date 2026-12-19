@@ -10,7 +10,8 @@
 # Duopane runs with HOME pointing into the demo, so the path bar shows
 # "~/Projects" rather than your real paths, and its settings are kept apart
 # from your own. They start from demo settings (a larger font, no update
-# check, a "Contact sheet" custom command) with your colour scheme and fonts.
+# check, a "Contact sheet" custom command in .config/duopane/commands) with
+# your colour scheme and fonts.
 # Your installed fonts are linked in so they can still be picked (F12).
 #
 # Real music and photos make the viewer worth filming: six Scott Joplin rags
@@ -575,8 +576,12 @@ Return library books'
     # A larger font for small screens, nothing that pops up, nothing that
     # reaches outside the demo, and a custom command that asks questions.
     # The colour scheme and fonts are taken from your own settings.
-    mkdir -p "$H/.config/duopane"
-    sheet='# A contact sheet of the selected pictures, saved here as a PDF.
+    mkdir -p "$H/.config/duopane/commands"
+    cat > "$H/.config/duopane/commands/Contact sheet.sh" <<'COMMAND'
+# Duopane command: Contact sheet
+# Keys: Alt+Shift+F3
+#
+# A contact sheet of the selected pictures, saved here as a PDF.
 name={text:File name:contact sheet}
 cols={choose:Columns:4|3|5|6}
 [ -n "$name" ] || name="contact sheet"
@@ -585,15 +590,15 @@ while [ -e "$to" ]; do to="$name ($k).pdf"; k=$((k+1)); done
 magick montage -label "%t" {selected} -auto-orient -geometry 560x420+16+16 -tile ${cols}x \
   -pointsize 28 -background white png:- |
   magick - -resize "2400x3400>" -gravity north -background white -extent 2480x3508 \
-  -units PixelsPerInch -density 300 "$to"'
+  -units PixelsPerInch -density 300 "$to"
+COMMAND
     if command -v jq >/dev/null; then
-        jq -n --argjson look "$look" --arg sheet "$sheet" '{
+        jq -n --argjson look "$look" '{
             font_size: 20, slideshow_secs: 4, play_mode: "inorder", tooltips: true,
-            check_for_updates: false, zoxide_in_go_to: false, zoxide_add_visits: false,
-            custom_commands: [{title: "Contact sheet", run: $sheet, keys: ["Alt+Shift+F3"]}]
+            check_for_updates: false, zoxide_in_go_to: false, zoxide_add_visits: false
         } + $look' > "$H/.config/duopane/settings.json"
     else
-        printf '%s\n' '{"font_size": 20, "slideshow_secs": 3, "check_for_updates": false, "zoxide_in_go_to": false, "zoxide_add_visits": false}' > "$H/.config/duopane/settings.json"
+        printf '%s\n' '{"font_size": 20, "slideshow_secs": 4, "check_for_updates": false, "zoxide_in_go_to": false, "zoxide_add_visits": false}' > "$H/.config/duopane/settings.json"
     fi
     echo "Done."
 fi

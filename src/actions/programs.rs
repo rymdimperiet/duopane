@@ -200,7 +200,7 @@ impl App {
     /// Runs one of the user's own commands from the settings file: in the
     /// background (see `custom.rs`), or in a terminal window with `terminal`.
     pub(crate) fn run_custom(&mut self, i: usize) {
-        let Some(c) = self.settings.custom_commands.get(i).cloned().filter(|c| !c.off) else { return };
+        let Some(c) = self.custom_commands.list.get(i).cloned().filter(|c| !c.off) else { return };
         let cx = self.custom_context();
         if c.each && cx.selected.is_empty() {
             return self.set_status(tr!("custom-nothing-picked", name = &c.title), true);
@@ -230,14 +230,14 @@ impl App {
 
     /// The answers to a custom command's questions: remembered, and the command run.
     pub(crate) fn answered_custom(&mut self, i: usize, questions: &[crate::custom::Ask], answers: &[String], cx: crate::custom::Context) {
-        let Some(c) = self.settings.custom_commands.get(i) else { return };
+        let Some(c) = self.custom_commands.list.get(i) else { return };
         let by_label: std::collections::BTreeMap<String, String> = questions.iter().zip(answers).map(|(q, a)| (q.label().to_string(), a.clone())).collect();
         self.state.answers.insert(c.title.clone(), by_label.clone());
         self.start_custom(i, cx, &by_label);
     }
 
     fn start_custom(&mut self, i: usize, cx: crate::custom::Context, answers: &std::collections::BTreeMap<String, String>) {
-        let Some(c) = self.settings.custom_commands.get(i).cloned() else { return };
+        let Some(c) = self.custom_commands.list.get(i).cloned() else { return };
         let jobs = crate::custom::command_lines(&c.run, c.each, &cx, answers)
             .into_iter()
             .map(|(line, env)| {
@@ -260,7 +260,7 @@ impl App {
 
     /// The dialog for making and changing custom commands.
     pub fn open_custom_commands(&mut self) {
-        let list = self.settings.custom_commands.clone();
+        let list = self.custom_commands.list.clone();
         let keys = list.first().map(|c| c.keys.join(", ")).unwrap_or_default();
         self.modal = Some(crate::app::Modal::CustomCommands { list, at: 0, keys });
     }
