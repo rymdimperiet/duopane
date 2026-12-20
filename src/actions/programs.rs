@@ -258,11 +258,10 @@ impl App {
         self.custom_runs.push(crate::custom::start(i, c.title.clone(), c.show_output && !c.terminal, jobs));
     }
 
-    /// The dialog for making and changing custom commands.
+    /// The User Menu dialog, for making and changing commands and menus.
     pub fn open_custom_commands(&mut self) {
-        let list = self.custom_commands.list.clone();
-        let keys = list.first().map(|c| c.keys.join(", ")).unwrap_or_default();
-        self.modal = Some(crate::app::Modal::CustomCommands { list, at: 0, keys });
+        let e = crate::dialogs::MenuEdit::new(self.custom_commands.list.clone(), self.custom_commands.menus.clone(), self.user_menu());
+        self.modal = Some(crate::app::Modal::CustomCommands(Box::new(e)));
     }
 
     /// Custom commands that ended: the panes are read again (the command may

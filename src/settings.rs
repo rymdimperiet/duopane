@@ -35,6 +35,12 @@ pub struct CustomCommand {
     /// The file it's kept in (see command_files.rs); none for a new one.
     #[serde(skip)]
     pub file: Option<PathBuf>,
+    /// The User Menu it's in (its folder), and its place there: 1 is
+    /// Shift+Alt+F1. In a menu without a place, it has no key there.
+    #[serde(skip)]
+    pub menu: Option<String>,
+    #[serde(skip)]
+    pub slot: Option<u8>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -157,9 +163,13 @@ pub struct Settings {
     /// into files of their own at start (command_files.rs), then left out.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub custom_commands: Vec<CustomCommand>,
-    /// The custom commands' files, in the order they're listed.
+    /// The files of the commands in no menu, in the order they're listed.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub custom_command_order: Vec<String>,
+    /// The User Menus (folders in `commands/`), in the order Shift+Alt+↑/↓
+    /// goes through them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub user_menus: Vec<String>,
     /// Extra viewers for the lister (F3), tried before the built-in ones.
     pub lister_plugins: Vec<ListerPlugin>,
 }
@@ -229,6 +239,7 @@ impl Default for Settings {
             }],
             custom_commands: Vec::new(),
             custom_command_order: Vec::new(),
+            user_menus: Vec::new(),
         }
     }
 }

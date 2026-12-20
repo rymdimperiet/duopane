@@ -4,6 +4,7 @@ use super::*;
 use crate::commands::Shortcut;
 use crate::custom::Ask;
 use crate::settings::CustomCommand;
+use super::menu_tree::{self, MenuEdit, Sel};
 
 /// A command's questions as rows of a grid: a label and its checkbox,
 /// dropdown or text field. A focused dropdown also changes with ↑ and ↓.
@@ -160,67 +161,119 @@ fn highlight(text: &str, font: egui::FontId, wrap: f32) -> egui::text::LayoutJob
     job
 }
 
-/// Draws the dialog: the list, the picked command's script, and how it runs
-/// with a working preview of what it asks. `cx` is what it would be given
-/// now, for the preview. Gives (close, save).
-pub(super) fn custom_commands_ui(ctx: &egui::Context, list: &mut Vec<CustomCommand>, at: &mut usize, keys: &mut String, cx: &crate::custom::Context, builtin: impl Fn(Shortcut) -> Option<String>) -> (bool, bool) {
+/// Draws the dialog: the menus and commands, the picked command's script,
+/// and how it runs with a working preview of what it asks (or the picked
+/// menu's name). `cx` is what it would be given now, for the preview. Gives
+/// (close, save).
+pub(super) fn custom_commands_ui(ctx: &egui::Context, e: &mut MenuEdit, cx: &crate::custom::Context, builtin: impl Fn(Shortcut) -> Option<String>) -> (bool, bool) {
     let (_, esc) = enter_esc(ctx);
     let mut close = esc;
     let mut save = false;
-    let mut pick: Option<usize> = None;
     let screen = ctx.content_rect();
     let width = MAX_W.min(screen.width() - 60.0).max(480.0);
     // Room for the title bar and the buttons below.
     let body = MAX_H.min(screen.height() - dialog_top(ctx) - 130.0).max(220.0);
-    let list_w = (width * 0.18).clamp(130.0, 200.0);
-    let side_w = (width * 0.32).clamp(220.0, 360.0);
+    let list_w = (width * 0.24).clamp(180.0, 270.0);
+    let side_w = (width * 0.3).clamp(220.0, 340.0);
     let gap = 3.0 * ctx.global_style().spacing.item_spacing.x + 2.0;
     let script_w = (width - list_w - side_w - 2.0 * gap).max(160.0);
+    // The list's keys, while no text field has them.
+    if ctx.memory(|m| m.focused().is_none()) {
+        use egui::{Key, Modifiers};
+        ctx.input_mut(|i| {
+            if i.consume_key(Modifiers::COMMAND, Key::ArrowUp) {
+                e.shift(-1);
+            } else if i.consume_key(Modifiers::COMMAND, Key::ArrowDown) {
+                e.shift(1);
+            } else if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
+                e.step(-1);
+            } else if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
+                e.step(1);
+            } else if i.consume_key(Modifiers::NONE, Key::ArrowLeft) {
+                e.fold(false);
+            } else if i.consume_key(Modifiers::NONE, Key::ArrowRight) {
+                e.fold(true);
+            } else if i.consume_key(Modifiers::SHIFT, Key::Insert) {
+                e.new_menu(&tr("user-menu-new-name"));
+            } else if i.consume_key(Modifiers::NONE, Key::Insert) {
+                e.new_command(tr!("custom-edit-new-title"));
+            } else if i.consume_key(Modifiers::NONE, Key::Delete) {
+                e.remove();
+            }
+        });
+    }
     // What's wrong with the keys as typed, if anything.
-    let problems: Vec<(String, bool)> = keys.split(',').filter_map(|k| key_problem(&builtin, list, *at, k)).collect();
+    let problems: Vec<(String, bool)> = match e.sel {
+        Sel::Cmd(i) => e.keys.split(',').filter_map(|k| key_problem(&builtin, &e.list, i, k)).collect(),
+        _ => Vec::new(),
+    };
+    // Two menus can't share a folder.
+    let names: Vec<String> = e.menus.iter().map(|m| crate::command_files::menu_name(m).to_lowercase()).collect();
+    let menu_clash = names.iter().enumerate().find(|(i, n)| names[..*i].contains(n)).map(|(i, _)| e.menus[i].clone());
     dialog(ctx, &tr!("custom-edit-title")).show(ctx, |ui| {
         ui.set_width(width);
         ui.horizontal_top(|ui| {
             ui.set_height(body);
-            // The list, and adding, removing and ordering.
+            // The menus and commands, and adding, removing and moving.
             ui.vertical(|ui| {
                 ui.set_width(list_w);
-                ui.horizontal_wrapped(|ui| {
-                    let small = |ui: &egui::Ui, t: &str| egui::Button::new(t.to_string()).min_size(vec2(ui.spacing().interact_size.y * 1.4, 0.0));
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.spacing_mut().button_padding.x = 6.0;
+                    let small = |ui: &egui::Ui, t: &str| egui::Button::new(t.to_string()).min_size(vec2(ui.spacing().interact_size.y, 0.0));
                     if ui.add(small(ui, "+")).on_hover_text(tr!("custom-edit-new")).clicked() {
-                        list.push(CustomCommand { title: tr!("custom-edit-new-title"), ..CustomCommand::default() });
-                        pick = Some(list.len() - 1);
+                        e.new_command(tr!("custom-edit-new-title"));
                     }
-                    if ui.add_enabled(!list.is_empty(), small(ui, "−")).on_hover_text(tr!("custom-edit-remove")).clicked() {
-                        list.remove(*at);
-                        pick = Some(at.saturating_sub(1).min(list.len().saturating_sub(1)));
+                    if ui.add(small(ui, &tr("user-menu-new"))).on_hover_text(tr("user-menu-new-tip")).clicked() {
+                        e.new_menu(&tr("user-menu-new-name"));
                     }
-                    if ui.add_enabled(*at > 0, small(ui, "↑")).on_hover_text(tr!("custom-edit-up")).clicked() {
-                        list.swap(*at, *at - 1);
-                        *at -= 1;
+                    if ui.add_enabled(!matches!(e.sel, Sel::Empty(..)) && !e.rows().is_empty(), small(ui, "−")).on_hover_text(tr!("custom-edit-remove")).clicked() {
+                        e.remove();
                     }
-                    if ui.add_enabled(*at + 1 < list.len(), small(ui, "↓")).on_hover_text(tr!("custom-edit-down")).clicked() {
-                        list.swap(*at, *at + 1);
-                        *at += 1;
+                    if ui.add(small(ui, "↑")).on_hover_text(tr!("custom-edit-up")).clicked() {
+                        e.shift(-1);
+                    }
+                    if ui.add(small(ui, "↓")).on_hover_text(tr!("custom-edit-down")).clicked() {
+                        e.shift(1);
                     }
                 });
                 egui::Frame::group(ui.style()).show(ui, |ui| {
                     let h = ui.available_height();
                     egui::ScrollArea::vertical().id_salt("custom_cmd_list").max_height(h).auto_shrink([false, false]).show(ui, |ui| {
-                        for (i, c) in list.iter().enumerate() {
-                            let title = if c.title.trim().is_empty() { tr!("custom-edit-untitled") } else { c.title.clone() };
-                            let text = if c.off { egui::RichText::new(title).color(theme::c().dim) } else { egui::RichText::new(title) };
-                            if ui.add(egui::Button::selectable(i == *at, text).truncate()).clicked() {
-                                pick = Some(i);
-                            }
+                        let (picked, dropped, folded) = menu_tree::tree_ui(ui, e);
+                        if let Some(r) = picked {
+                            e.pick(r);
+                            // The list's keys work again.
+                            ui.memory_mut(|m| {
+                                if let Some(f) = m.focused() {
+                                    m.surrender_focus(f);
+                                }
+                            });
+                        }
+                        if let Some((i, on)) = dropped {
+                            e.drop_on(i, on);
+                        }
+                        if let Some(mi) = folded {
+                            let open = !e.open[mi];
+                            e.pick(Sel::Menu(mi));
+                            e.fold(open);
                         }
                     });
                 });
             });
-            let Some(c) = list.get_mut(*at) else {
-                ui.add(egui::Label::new(egui::RichText::new(tr!("custom-edit-empty")).color(theme::c().dim)).wrap());
-                return;
+            let i = match e.sel {
+                Sel::Cmd(i) if i < e.list.len() => i,
+                Sel::Menu(mi) | Sel::Empty(mi, _) if mi < e.menus.len() => {
+                    menu_side(ui, e, mi, menu_clash.as_deref(), script_w + side_w + gap);
+                    return;
+                }
+                _ => {
+                    ui.add(egui::Label::new(egui::RichText::new(tr!("custom-edit-empty")).color(theme::c().dim)).wrap());
+                    return;
+                }
             };
+            let place = e.list[i].menu.clone().zip(e.list[i].slot);
+            let (c, keys) = (&mut e.list[i], &mut e.keys);
             // Its name and script.
             ui.vertical(|ui| {
                 ui.set_width(script_w);
@@ -258,6 +311,9 @@ pub(super) fn custom_commands_ui(ctx: &egui::Context, list: &mut Vec<CustomComma
                         ui.add(egui::TextEdit::singleline(keys).desired_width(ui.available_width()).hint_text("Ctrl+Shift+E"));
                     });
                     c.keys = keys.split(',').map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).collect();
+                    if let Some((menu, n)) = &place {
+                        ui.add(egui::Label::new(egui::RichText::new(tr!("user-menu-place", menu = menu.as_str(), key = format!("Shift+Alt+F{n}"))).small().color(theme::c().dim)).wrap());
+                    }
                     for (p, bad) in &problems {
                         ui.add(egui::Label::new(egui::RichText::new(p).small().color(if *bad { theme::c().error } else { theme::c().dim })).wrap());
                     }
@@ -270,7 +326,7 @@ pub(super) fn custom_commands_ui(ctx: &egui::Context, list: &mut Vec<CustomComma
                     let questions = crate::custom::distinct_questions(&c.run);
                     egui::Frame::group(ui.style()).show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        let id = egui::Id::unique("custom_preview").with(*at);
+                        let id = egui::Id::unique("custom_preview").with(i);
                         // Kept by label, so they survive the script being edited.
                         let mut kept: std::collections::BTreeMap<String, String> = ui.data_mut(|d| d.get_temp(id)).unwrap_or_default();
                         let mut answers: Vec<String> = questions.iter().map(|q| q.take_answer(kept.get(q.label()))).collect();
@@ -298,7 +354,7 @@ pub(super) fn custom_commands_ui(ctx: &egui::Context, list: &mut Vec<CustomComma
                 });
             });
         });
-        let can_save = !problems.iter().any(|(_, bad)| *bad);
+        let can_save = !problems.iter().any(|(_, bad)| *bad) && menu_clash.is_none();
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             if ui.add_enabled(can_save, dialog_button(ui, tr!("custom-edit-save"))).clicked() {
@@ -309,26 +365,49 @@ pub(super) fn custom_commands_ui(ctx: &egui::Context, list: &mut Vec<CustomComma
             }
         });
     });
-    if let Some(i) = pick {
-        *at = i;
-        *keys = list.get(i).map(|c| c.keys.join(", ")).unwrap_or_default();
-    }
     (close, save)
 }
 
+/// The right side with a menu (or an empty place in it) picked: its name,
+/// and how menus work.
+fn menu_side(ui: &mut egui::Ui, e: &mut MenuEdit, mi: usize, clash: Option<&str>, w: f32) {
+    ui.vertical(|ui| {
+        ui.set_width(w.min(420.0));
+        ui.label(tr("user-menu-name"));
+        let mut name = e.menus[mi].clone();
+        if ui.add(egui::TextEdit::singleline(&mut name).desired_width(ui.available_width())).changed() {
+            e.rename_menu(mi, name);
+        }
+        if let Some(c) = clash {
+            ui.label(egui::RichText::new(tr!("user-menu-clash", name = c)).small().color(theme::c().error));
+        }
+        ui.add_space(8.0);
+        let dim = |ui: &mut egui::Ui, t: String| {
+            ui.add(egui::Label::new(egui::RichText::new(t).color(theme::c().dim)).wrap());
+            ui.add_space(4.0);
+        };
+        if let Sel::Empty(_, n) = e.sel {
+            dim(ui, tr!("user-menu-empty-place", key = format!("Shift+Alt+F{n}")));
+        }
+        dim(ui, tr("user-menu-about"));
+        dim(ui, tr("user-menu-list-keys"));
+        dim(ui, tr!("custom-edit-where", dir = crate::app::tilde(&crate::command_files::dir())));
+    });
+}
+
 impl App {
-    /// The custom commands dialog. Gives whether to close.
-    pub(super) fn custom_commands_dialog(&mut self, ctx: &egui::Context, list: &mut Vec<CustomCommand>, at: &mut usize, keys: &mut String) -> bool {
+    /// The User Menu dialog. Gives whether to close.
+    pub(super) fn custom_commands_dialog(&mut self, ctx: &egui::Context, e: &mut MenuEdit) -> bool {
         let builtin = |s: Shortcut| match self.bindings.get(&s) {
             Some(CmdRef::Builtin(i)) => Some(self.commands[*i].title.clone()),
             _ => None,
         };
         let cx = self.custom_context();
-        let (close, save) = custom_commands_ui(ctx, list, at, keys, &cx, builtin);
+        let (close, save) = custom_commands_ui(ctx, e, &cx, builtin);
         if save {
             // Commands with nothing to run are left out.
-            let list: Vec<CustomCommand> = list.iter().filter(|c| !c.run.trim().is_empty()).cloned().collect();
-            if self.save_custom_commands(&list) {
+            let list: Vec<CustomCommand> = e.list.iter().filter(|c| !c.run.trim().is_empty()).cloned().collect();
+            if self.save_custom_commands(&list, &e.menus) {
                 self.set_status(tr!("custom-edit-saved"), false);
             }
         }
@@ -369,8 +448,9 @@ mod tests {
             }
         });
         let long = "x ".repeat(200) + "{choose:Paper:Sheet=|Roll=-R} {check:Photo black:-k} {text:Copies:1} {check:broken}";
-        let mut list = vec![CustomCommand { title: long.clone(), run: long, keys: vec!["Shift-Alt-F1".into()], ..Default::default() }];
-        let (mut at, mut keys) = (0, "Shift-Alt-F1, nonsense".to_string());
+        let list = vec![CustomCommand { title: long.clone(), run: long, keys: vec!["Shift-Alt-F1".into()], menu: Some("Music".into()), slot: Some(2), ..Default::default() }];
+        let mut e = MenuEdit::new(list, vec!["Music".into()], None);
+        e.keys = "Shift-Alt-F1, nonsense".into();
         for size in [egui::vec2(1280.0, 800.0), egui::vec2(800.0, 560.0)] {
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
         let file = std::path::PathBuf::from("/x/poster.jpg");
@@ -378,7 +458,7 @@ mod tests {
         for _ in 0..3 {
             let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
             ctx.run_ui(input, |_| {
-                custom_commands_ui(&ctx, &mut list, &mut at, &mut keys, &cx, |_| None);
+                custom_commands_ui(&ctx, &mut e, &cx, |_| None);
             })
             .drop_without_applying_deltas();
         }

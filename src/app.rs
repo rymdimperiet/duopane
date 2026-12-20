@@ -63,7 +63,7 @@ pub enum Modal {
     /// What a custom command printed (`show_output`).
     Output { title: String, out: String, err: String },
     /// Making and changing custom commands: a working copy, the one picked, its keys as typed.
-    CustomCommands { list: Vec<crate::settings::CustomCommand>, at: usize, keys: String },
+    CustomCommands(Box<crate::dialogs::MenuEdit>),
     /// A custom command's own questions, before it runs (see `custom::Ask`).
     Ask { index: usize, title: String, questions: Vec<crate::custom::Ask>, answers: Vec<String>, cx: crate::custom::Context },
     /// Colour scheme and fonts.
@@ -141,6 +141,9 @@ pub struct App {
     pub(crate) custom_commands: crate::command_files::Commands,
     /// When the commands' folder was last looked at for changed files.
     custom_checked: Instant,
+    /// A User Menu switch being shown: when, the menu before, and whether it
+    /// turns up (Shift+Alt+↑) or down.
+    pub(crate) menu_roll: Option<(Instant, Option<String>, bool)>,
     /// Another window or an editor changed the settings: apply them next frame.
     pub(crate) settings_merged: bool,
     pub(crate) commands: Vec<Command>,
@@ -287,8 +290,9 @@ impl App {
             settings,
             state,
             files,
-            custom_commands: crate::command_files::Commands::load(crate::command_files::dir(), &[]),
+            custom_commands: crate::command_files::Commands::load(crate::command_files::dir(), &[], &[]),
             custom_checked: Instant::now(),
+            menu_roll: None,
             settings_merged: false,
             commands: commands::builtin(),
             bindings: HashMap::new(),
@@ -426,6 +430,39 @@ impl App {
         }
     }
 
+    /// The User Menu on Shift+Alt+F1–F12: the one picked last, or the first.
+    pub(crate) fn user_menu(&self) -> Option<&str> {
+        let menus = &self.custom_commands.menus;
+        self.state.user_menu.as_ref().and_then(|m| menus.iter().find(|x| *x == m)).or(menus.first()).map(|m| m.as_str())
+    }
+
+    /// What a key runs: Shift+Alt+F1–F12 are the User Menu's places first,
+    /// then whatever has the key (an empty place leaves it to them).
+    pub(crate) fn binding(&self, s: Shortcut) -> Option<CmdRef> {
+        self.binding_in(s, self.user_menu())
+    }
+
+    /// What a key runs with `menu` the User Menu showing.
+    pub(crate) fn binding_in(&self, s: Shortcut, menu: Option<&str>) -> Option<CmdRef> {
+        let fkeys = [Key::F1, Key::F2, Key::F3, Key::F4, Key::F5, Key::F6, Key::F7, Key::F8, Key::F9, Key::F10, Key::F11, Key::F12];
+        let slot = fkeys.iter().position(|k| *k == s.key).filter(|_| s.shift && s.alt && !s.ctrl);
+        let in_menu = slot.and_then(|n| self.custom_commands.in_slot(menu?, n as u8 + 1));
+        in_menu.map(CmdRef::Custom).or_else(|| self.bindings.get(&s).copied())
+    }
+
+    /// Shift+Alt+↓ / ↑: the next or previous User Menu.
+    pub(crate) fn switch_user_menu(&mut self, step: isize) {
+        let menus = &self.custom_commands.menus;
+        if menus.is_empty() {
+            return self.set_status(tr!("user-menu-none"), false);
+        }
+        let at = self.user_menu().and_then(|m| menus.iter().position(|x| x == m)).unwrap_or(0) as isize;
+        let next = menus[(at + step).rem_euclid(menus.len() as isize) as usize].clone();
+        self.menu_roll = Some((Instant::now(), self.user_menu().map(str::to_string), step < 0));
+        self.state.user_menu = Some(next);
+        self.dirty = true;
+    }
+
     pub(crate) fn keys_for(&self, c: CmdRef) -> String {
         let mut labels: Vec<String> =
             self.bindings.iter().filter(|(_, v)| **v == c).map(|(k, _)| k.label()).collect();
@@ -553,7 +590,7 @@ impl App {
                 }
             }
         }
-        self.custom_commands.reload(&self.settings.custom_command_order);
+        self.custom_commands.reload(&self.settings.custom_command_order, &self.settings.user_menus);
         // Ones that couldn't be moved still work from the settings meanwhile.
         self.custom_commands.list.extend(failed);
     }
@@ -566,15 +603,16 @@ impl App {
         }
         self.custom_checked = Instant::now();
         if self.custom_commands.changed_on_disk() {
-            self.custom_commands.reload(&self.settings.custom_command_order);
+            self.custom_commands.reload(&self.settings.custom_command_order, &self.settings.user_menus);
             self.rebuild_bindings();
         }
     }
 
     /// Writes the custom commands as edited (see command_files.rs).
-    pub(crate) fn save_custom_commands(&mut self, list: &[crate::settings::CustomCommand]) -> bool {
-        let r = self.custom_commands.save(list);
+    pub(crate) fn save_custom_commands(&mut self, list: &[crate::settings::CustomCommand], menus: &[String]) -> bool {
+        let r = self.custom_commands.save(list, menus);
         self.settings.custom_command_order = self.custom_commands.order();
+        self.settings.user_menus = self.custom_commands.menus.clone();
         self.rebuild_bindings();
         self.dirty = true;
         match r {
@@ -761,7 +799,7 @@ impl App {
                 Event::Key { key, pressed: true, modifiers, .. } if self.stack_view.focused => {
                     skip_text = true;
                     let shortcut = Shortcut::from_event(key, modifiers);
-                    let bound = self.bindings.get(&shortcut).copied();
+                    let bound = self.binding(shortcut);
                     if let Some(a) = self.stack_view.key(&mut self.state.stack, key, modifiers, self.active, self.settings.stacked_panes) {
                         self.stack_action(a);
                     } else if let Some(cmd) = bound {
@@ -827,7 +865,7 @@ impl App {
                     if plain && searching && matches!(key, Key::Plus | Key::Minus) {
                         continue;
                     }
-                    if let Some(cmd) = self.bindings.get(&Shortcut::from_event(key, modifiers)).copied() {
+                    if let Some(cmd) = self.binding(Shortcut::from_event(key, modifiers)) {
                         self.quick.clear();
                         searching = false;
                         self.run(ctx, cmd);

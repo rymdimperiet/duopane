@@ -2,6 +2,15 @@
 
 use super::*;
 
+/// How long a User Menu takes to turn to the next.
+const ROLL_SECS: f32 = 0.28;
+
+/// The key bar's height: as tall as the buttons, also when there are none,
+/// so the panes above don't move when a modifier key changes what it shows.
+fn bar_height(ui: &egui::Ui) -> f32 {
+    ui.spacing().interact_size.y.max(width_height(ui, "Cp", &egui::TextStyle::Body.resolve(ui.style())).1)
+}
+
 impl App {
     pub(crate) fn bottom_bar(&mut self, root: &mut egui::Ui) {
         if self.settings.show_key_bar {
@@ -24,7 +33,40 @@ impl App {
 
     /// The function-key bar: every F-key that has a command with exactly the
     /// modifiers held (from the current key bindings). Other shortcuts are in F1.
+    /// Just after Shift+Alt+↑ / ↓, the User Menu before turns away and the
+    /// new one comes round, as if they were on a drum.
     pub(super) fn modifier_key_bar(&mut self, ui: &mut egui::Ui, m: egui::Modifiers) {
+        // With Shift+Alt, the User Menu showing on the F-keys, by name.
+        let menu_row = m.shift && m.alt && !m.ctrl && !m.command;
+        let menu = self.user_menu().map(str::to_string);
+        let roll = self.menu_roll.clone().map(|(at, from, up)| (at.elapsed().as_secs_f32() / ROLL_SECS, from, up));
+        let Some((t, from, up)) = roll.filter(|(t, ..)| *t < 1.0 && menu_row) else {
+            self.menu_roll = None;
+            let (entries, empty) = self.key_entries(m, menu.as_deref());
+            return self.key_row(ui, menu.filter(|_| menu_row), entries, empty);
+        };
+        ui.ctx().request_repaint();
+        let height = bar_height(ui);
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
+        let clip = rect.expand2(vec2(0.0, 2.0)).intersect(ui.clip_rect());
+        // Turned a quarter round, eased so it slows as it settles.
+        let turn = (1.0 - (1.0 - t).powi(3)) * std::f32::consts::FRAC_PI_2;
+        let away = if up { -1.0 } else { 1.0 } * height;
+        for (name, offset, opacity, old) in [(from, away * turn.sin(), turn.cos(), true), (menu, -away * turn.cos(), turn.sin(), false)] {
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.translate(vec2(0.0, offset))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+            child.set_clip_rect(clip);
+            child.multiply_opacity(opacity);
+            if old {
+                child.disable();
+            }
+            let (entries, empty) = self.key_entries(m, name.as_deref());
+            self.key_row(&mut child, name, entries, empty);
+        }
+    }
+
+    /// The keys held's row with `menu` the User Menu showing, or what to say
+    /// when there's nothing on them.
+    fn key_entries(&self, m: egui::Modifiers, menu: Option<&str>) -> (Vec<(String, String, Action)>, Option<String>) {
         use crate::app::CmdRef;
         use crate::commands::Shortcut;
         use egui::Key;
@@ -41,7 +83,7 @@ impl App {
                 continue;
             }
             let sc = Shortcut::from_event(key, m);
-            if let Some(&cmd) = self.bindings.get(&sc).filter(|c| !entries.iter().any(|e| e.2 == **c)) {
+            if let Some(cmd) = self.binding_in(sc, menu).filter(|c| !entries.iter().any(|e| e.2 == *c)) {
                 let label = match cmd {
                     CmdRef::Builtin(i) => short_label(self.commands[i].id).unwrap_or_else(|| {
                         self.commands[i].title.trim_end_matches('…').to_string()
@@ -56,16 +98,16 @@ impl App {
             let held = held.trim_end_matches("F1").trim_end_matches('+').to_string();
             tr!("keybar-nothing-held", keys = &held)
         });
-        let entries = entries.into_iter().map(|(k, label, cmd)| (k, label, Action::Run(cmd))).collect();
-        self.key_row(ui, entries, empty);
+        (entries.into_iter().map(|(k, label, cmd)| (k, label, Action::Run(cmd))).collect(), empty)
     }
 
     /// One line of key + button pairs, always the same height, spread over the
     /// whole width (the buttons widen, alike where they can). When they don't
     /// all fit, every key stays and they shrink together (see `fit_keys`); only
     /// when even the bare keys don't fit are the last ones left out, and "…"
-    /// shows there are more.
-    pub(super) fn key_row(&mut self, ui: &mut egui::Ui, entries: Vec<(String, String, Action)>, empty: Option<String>) {
+    /// shows there are more. `menu` (a User Menu's name) goes at the right
+    /// end; a click on it shows the next.
+    pub(super) fn key_row(&mut self, ui: &mut egui::Ui, menu: Option<String>, entries: Vec<(String, String, Action)>, empty: Option<String>) {
         let th = theme::c();
         let small = egui::TextStyle::Small.resolve(ui.style());
         let body = egui::TextStyle::Body.resolve(ui.style());
@@ -73,12 +115,12 @@ impl App {
         let pad = ui.spacing().button_padding.x * 2.0;
         let width = |ui: &egui::Ui, t: &str, f: &FontId| width_height(ui, t, f).0;
         let more_w = width(ui, "…", &body) + gap + 4.0;
-        // As tall as the buttons, also when there are none, so the panes above
-        // don't move when a modifier key changes what the bar shows.
-        let height = ui.spacing().interact_size.y.max(width_height(ui, "Cp", &body).1);
+        let height = bar_height(ui);
         // A newer version shows at the right end.
         let update = self.update.as_ref().map(|u| (tr!("update-out", version = &u.version), u.url.clone()));
         let update_w = update.as_ref().map_or(0.0, |(t, _)| width(ui, t, &body) + pad + gap * 2.0);
+        let menu = menu.map(|n| format!("{n} ▴▾"));
+        let menu_w = menu.as_ref().map_or(0.0, |n| width(ui, n, &body) + gap * 3.0);
         ui.horizontal(|ui| {
             ui.set_min_height(height);
             if let Some(msg) = empty {
@@ -88,7 +130,7 @@ impl App {
                 let labels: Vec<f32> = entries.iter().map(|(_, l, _)| width(ui, l, &body)).collect();
                 // A label cut to fewer than two letters says nothing.
                 let min_label = width(ui, "Ab…", &body);
-                let avail = ui.available_width() - update_w;
+                let avail = ui.available_width() - update_w - menu_w;
                 let sz = KeySizes { pad, gap, min_label, more: more_w };
                 let fit = fit_keys(avail, &keys, &labels, sz);
                 let pairs: Vec<(&str, &str)> = entries.iter().map(|(k, l, _)| (k.as_str(), l.as_str())).collect();
@@ -99,11 +141,20 @@ impl App {
                     }
                 }
             }
-            if let Some((text, url)) = &update {
+            if menu.is_some() || update.is_some() {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let b = egui::Button::new(egui::RichText::new(text).color(th.accent)).small();
-                    if ui.add(b).on_hover_text(tr!("update-tip")).clicked() {
-                        let _ = open::that_detached(url);
+                    if let Some(name) = menu {
+                        let text = egui::RichText::new(name).color(th.accent).strong();
+                        if ui.add(egui::Label::new(text).sense(egui::Sense::click())).on_hover_text(tr("keybar-user-menu-tip")).clicked() {
+                            self.actions.push(Action::RunId("user_menu_next"));
+                        }
+                        ui.add_space(gap);
+                    }
+                    if let Some((text, url)) = &update {
+                        let b = egui::Button::new(egui::RichText::new(text).color(th.accent)).small();
+                        if ui.add(b).on_hover_text(tr!("update-tip")).clicked() {
+                            let _ = open::that_detached(url);
+                        }
                     }
                 });
             }

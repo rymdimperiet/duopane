@@ -183,8 +183,8 @@ Everything else is in the file:
 - Keys are easiest to change in the command palette (Ctrl+Shift+P): F2 on a
   command, then the new key. Only changed keys are written to `key_bindings`;
   command ids are in `src/commands.rs`.
-- Custom commands aren't in the settings file: each is a file of its own; see
-  [Custom commands](#custom-commands) below.
+- Your own commands aren't in the settings file: each is a file of its own; see
+  [User Menu](#user-menu) below.
 - Lister plugins print text or a PNG/JPEG (`"output": "image"`).
 - Colour keys are listed in `src/theme.rs`.
 - **Colour schemes** are files: the built-in ones are in [`themes/`](themes),
@@ -203,11 +203,11 @@ English and Swedish are built in. To change some wording, put those lines in
 `~/.config/duopane/lang/en.ftl`. A new language is a file named after it
 (`de.ftl`), listed in `BUILT_IN` in `src/i18n.rs`.
 
-## Custom commands
+## User Menu
 
-Your own commands run any program on the files: from the command palette
-(Ctrl+Shift+P), or a key of their own. Make them in **Custom commands…**
-(in the palette, or the button in Settings): it colours the placeholders
+Your own commands run any program on the files: from a menu on the F-keys,
+the command palette (Ctrl+Shift+P), or a key of their own. Make them in
+**User Menu…** (in the palette, or the button in Settings): it colours the placeholders
 and questions in the script, shows what the command asks as you write it, and
 the line it would run on the file under the cursor. Untick **Active** to put a
 command aside without losing it. They run through `sh` with these
@@ -280,12 +280,32 @@ somprint.sh \
 
 The command box takes it as it is, with a `\` ending each line.
 
+### Menus
+
+Put commands in menus, one for each kind of work (Photo, Music, Video…), and
+the menu showing has them on Shift+Alt+F1 to F12: hold Shift+Alt and the bar
+at the bottom shows them, with the menu's name. Shift+Alt+↑ and ↓ (or a click
+on the name) show the next and the previous menu, so the same keys do photo
+things in one and music things in another. Give alike commands the same key
+in each (Convert on F1, say), and your fingers find them anywhere.
+
+In the dialog, each menu lists its twelve places, the empty ones too. Move a
+command with Ctrl+↑ / ↓ or by dragging it: onto an empty place, onto another
+command (they change places), or onto a menu's name (its first free place).
+Moving past a menu's last place goes on into the next menu. ← and → fold and
+unfold a menu, Insert adds a command, Shift+Insert a menu, Delete removes.
+Commands in no menu are listed first; they have only their own keys. A key of
+their own works for menu commands too, whichever menu is showing.
+
 ### Where they're kept
 
 Each command is a file of its own in `~/.config/duopane/commands/`, named after
 it (`Convert to MP3.sh`), so they're easy to copy to another computer, keep in
-git or give to someone. Copy them into that folder and they're there, no restart
-needed. A file is the command as it runs, after a few lines that say how:
+git or give to someone. Each menu is a folder in there, and a command's place
+is the start of its name: `Music/F3 Normalize.sh` is Shift+Alt+F3 in Music.
+So a menu copied to another computer keeps its keys. Copy them into that
+folder and they're there, no restart needed. A file is the command as it
+runs, after a few lines that say how:
 
 ```sh
 # Duopane command: Convert to MP3
@@ -300,7 +320,9 @@ selected file, `output` shows what it prints, `off` turns it off), and a file
 without them works too, its name being the title. Edit them in the dialog or in
 an editor: a file changed outside Duopane is never written over (what you save
 in the dialog goes beside it, "Convert to MP3 (2).sh"), and a removed command's
-file goes to the trash. The order they're listed in is kept in the settings file.
+file goes to the trash. Moving a command renames its file, never over another,
+and a removed menu's folder goes once it's empty. The order of the menus (and
+of the commands in none) is kept in the settings file.
 Commands that older versions kept in the settings file are moved into files of
 their own the first time.
 

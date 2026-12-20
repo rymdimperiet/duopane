@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 mod about;
 mod batch_rename;
 mod custom_commands;
+pub mod menu_tree;
 mod conflict;
 mod menu;
 mod palette;
@@ -21,6 +22,7 @@ mod tests;
 use about::*;
 pub use conflict::*;
 use custom_commands::ask_ui;
+pub use menu_tree::MenuEdit;
 pub use menu::*;
 pub use palette::*;
 
@@ -258,8 +260,8 @@ impl App {
                     }
                 });
             }
-            Modal::CustomCommands { list, at, keys } => {
-                close = self.custom_commands_dialog(ctx, list, at, keys);
+            Modal::CustomCommands(e) => {
+                close = self.custom_commands_dialog(ctx, e);
             }
             Modal::Ask { index, title, questions, answers, cx } => {
                 let line = self.custom_commands.list.get(*index).map(|c| {

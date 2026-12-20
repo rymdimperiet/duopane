@@ -33,7 +33,13 @@ impl App {
         }
         for (i, c) in self.custom_commands.list.iter().enumerate().filter(|(_, c)| !c.off) {
             let r = CmdRef::Custom(i);
-            base.push(PaletteItem { title: c.title.clone(), detail: self.keys_for(r), target: PaletteTarget::Cmd(r), boost: 0 });
+            // Menus may each have a "Convert": which one is in the title.
+            let title = c.menu.as_ref().map_or_else(|| c.title.clone(), |m| format!("{m}: {}", c.title));
+            let mut detail = self.keys_for(r);
+            if let (Some(n), true) = (c.slot, c.menu.is_some() && c.menu.as_deref() == self.user_menu()) {
+                detail = [format!("Alt+Shift+F{n}"), detail].join("  ").trim().to_string();
+            }
+            base.push(PaletteItem { title, detail, target: PaletteTarget::Cmd(r), boost: 0 });
         }
         self.modal = Some(Modal::Palette(PaletteState::new(PaletteKind::Commands, base)));
     }
@@ -99,7 +105,8 @@ impl App {
                 let mut list = self.custom_commands.list.clone();
                 if let Some(cc) = list.get_mut(i) {
                     cc.keys = keys.unwrap_or_default();
-                    self.save_custom_commands(&list);
+                    let menus = self.custom_commands.menus.clone();
+                    self.save_custom_commands(&list, &menus);
                 }
             }
         }

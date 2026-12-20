@@ -135,6 +135,8 @@ pub fn builtin() -> Vec<Command> {
         cmd!("font_smaller", ["Ctrl+Minus"], |a, ctx| a.change_font(ctx, -1.0)),
         cmd!("appearance", ["F12"], |a, ctx| a.open_appearance(ctx)),
         cmd!("custom_commands", [], |a, _| a.open_custom_commands()),
+        cmd!("user_menu_next", ["Shift+Alt+Down"], |a, _| a.switch_user_menu(1)),
+        cmd!("user_menu_previous", ["Shift+Alt+Up"], |a, _| a.switch_user_menu(-1)),
         cmd!("help", ["F1"], |a, _| a.show_help()),
         cmd!("make_default_file_manager", [], |a, _| a.make_default_file_manager()),
         cmd!("stop_default_file_manager", [], |a, _| a.stop_default_file_manager()),

@@ -55,6 +55,8 @@ pub struct State {
     pub previous_file_manager: Option<String>,
     /// Custom command title -> its questions' last answers, by label.
     pub answers: BTreeMap<String, BTreeMap<String, String>>,
+    /// The User Menu on Shift+Alt+F1–F12 (Shift+Alt+↑/↓ changes it).
+    pub user_menu: Option<String>,
 }
 
 impl Default for State {
@@ -80,6 +82,7 @@ impl Default for State {
             sftp: Vec::new(),
             previous_file_manager: None,
             answers: BTreeMap::new(),
+            user_menu: None,
         }
     }
 }

@@ -13,7 +13,8 @@
 //! - `dialogs.rs`  – pop-up dialogs: the shared look and the smaller ones. By
 //!   topic in `dialogs/`: `settings.rs` (F12), `batch_rename.rs`, `palette.rs`
 //!   (command palette, Go to), `conflict.rs` (overwrite?), `menu.rs` (right
-//!   click), `about.rs` (welcome, About), `tests.rs`
+//!   click), `about.rs` (welcome, About), `custom_commands.rs` + `menu_tree.rs`
+//!   (the User Menu dialog), `tests.rs`
 //! - `commands.rs` – every command and its default shortcut (add your own here)
 //! - `pane.rs`     – one folder listing: entries, loading, history. By topic in
 //!   `pane/`: `reading.rs` (folders, archives, flat view), `selection.rs`
@@ -21,7 +22,7 @@
 //!   sizes, free space), `tests.rs`
 //! - `fs_ops.rs`   – copy / move / delete / pack / unpack, run in the background with progress
 //! - `archive.rs`  – ZIP and TAR(.GZ) packing, unpacking and listing
-//! - `settings.rs` – the settings file (bookmarks, key bindings, custom commands)
+//! - `settings.rs` – the settings file (bookmarks, key bindings, the User Menus' order)
 //! - `state.rs`    – what's remembered: open folders, stack, visited folders
 //! - `lister.rs`   – the F3 viewer (text, pictures, PDF, music, video); loading in
 //!   `lister_load.rs`, playback in `media.rs`, web pages via `html.rs`, the
@@ -48,7 +49,7 @@
 //! - `update.rs`   – asks GitHub once a day whether a newer version is out
 //! - `zoxide.rs`   – Go to mixes in zoxide's folders; visits can be added to zoxide
 //! - `custom.rs`   – running the user's own commands (output, once per file, refresh)
-//! - `command_files.rs` – where they're kept: a file for each, in `commands/`
+//! - `command_files.rs` – where they're kept: a file for each in `commands/`, a folder for each User Menu
 //! - `git.rs`      – git marks on rows (changed, new, ignored) and the branch
 //! - `filetypes.rs` – which kind a file is (picture, music, archive…), for its colour
 //! - `i18n.rs`     – the text shown, looked up by key in `lang/*.ftl` (`tr`, `tr!`)
