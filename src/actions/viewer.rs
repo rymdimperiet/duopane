@@ -11,6 +11,32 @@ impl App {
         self.lister = Some(l);
     }
 
+    /// F3 in Find files: the file in a viewer window of its own, so the search
+    /// can go on beside it. The same window is used for each one looked at
+    /// (while it's open), so they don't pile up; N/P there go through `results`.
+    pub(crate) fn peek_found(&mut self, path: &Path, found: Option<(usize, String)>, results: (PathBuf, Vec<PathBuf>)) {
+        crate::lister_load::set_tree_hidden(self.settings.show_hidden);
+        let mode = if found.is_some() { crate::lister_load::Mode::Text } else { crate::lister_load::Mode::Auto };
+        let open = self.search_viewer.and_then(|v| self.detached.iter().position(|d| d.viewport == v));
+        let old = open.map(|i| self.detached.remove(i));
+        let (old_lister, volume) = match old {
+            Some(d) => (Some(d.lister), d.volume),
+            None => (None, self.state.volume),
+        };
+        let fresh = old_lister.is_none();
+        let mut l = self.new_lister(path, mode, old_lister, Some(&results));
+        if fresh {
+            self.detached_count += 1;
+            l.detach(egui::Id::unique(("lister", self.detached_count)));
+        }
+        if let Some((line, text)) = found {
+            l.show_found(line, text);
+        }
+        let viewport = egui::ViewportId::from_hash_of(l.uid);
+        self.search_viewer = Some(viewport);
+        self.detached.push(crate::app::Detached { viewport, lister: l, folder: Some(results), volume });
+    }
+
     /// F3: opens the lister on the file under the cursor.
     pub fn view_file(&mut self) {
         let Some(e) = self.cursor_item() else { return };

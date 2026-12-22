@@ -1062,7 +1062,7 @@ search-everywhere = Everywhere
 search-title = Find files
 search-hint = Words in the name, e.g. holiday jpg, or "text" inside files
 search-help =
-    All words must be in the name or path, in any order. ↓ past the last result reaches the buttons.
+    All words must be in the name or path, in any order. ↓ past the last result reaches the buttons. F3 shows the result in a window of its own while you search on.
     Filters:  *.pdf  >10mb  <1kb  @today  @week  @month  @2025  @2025-11  @folders  @files
     Inside files (PDF and Office too):  "exact text"   -"without this"   /regex/   Case matters only with a capital letter.
 search-show-line = Show the line

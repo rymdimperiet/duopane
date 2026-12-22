@@ -112,7 +112,9 @@ each result shows the line, and Enter opens it there. That includes PDFs (with
 Tab widens the scope from this folder to home to everywhere (with
 [plocate](https://plocate.sesse.net/)). Filters: `*.pdf`, `>10mb`, `<1kb`, `@today`,
 `@week`, `@month`, `@2025`, `@2025-11`, `@folders`, `@files`. Ctrl+Enter shows the
-results in the pane.
+results in the pane. F3 shows the selected result in a viewer window of its own
+while the search goes on; each F3 after that reuses the window, and N/P there
+step through the results.
 
 **Drives and places** (Alt+F1/F2) lists home, bookmarks, mounted and unmounted
 drives, FUSE and rclone mounts, SFTP servers (via `sshfs`, from

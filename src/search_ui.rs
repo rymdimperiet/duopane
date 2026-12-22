@@ -1,6 +1,7 @@
 //! The "Find files" dialog (Ctrl+F / Alt+F7): type words, results appear as
 //! they're found. Enter goes to the file; Ctrl+Enter shows all results in the
-//! pane ("feed to listbox"). The searching itself is in `search.rs`.
+//! pane ("feed to listbox"); F3 shows the selected one in a viewer window of
+//! its own while the search goes on. The searching itself is in `search.rs`.
 
 use crate::pane::{human_size, ResultSet};
 use crate::search::{Query, Search};
@@ -20,6 +21,9 @@ pub enum SearchOutcome {
     View(PathBuf, usize, String),
     /// Show all results in the pane.
     Feed(ResultSet),
+    /// F3: show this file in a viewer window of its own, at the line where the
+    /// text was found if any, and keep searching. N/P there go through `results`.
+    Peek { path: PathBuf, found: Option<(usize, String)>, root: PathBuf, results: Vec<PathBuf> },
     Close,
 }
 
@@ -105,7 +109,7 @@ impl SearchDialog {
         }
         let n = self.search.as_ref().map_or(0, |s| s.hits.len());
         let on_buttons = self.button.is_some();
-        let (esc, tab, down, up, pgdn, pgup, left, right, ctrl_enter, enter) = ctx.input_mut(|i| {
+        let (esc, tab, down, up, pgdn, pgup, left, right, ctrl_enter, enter, f3) = ctx.input_mut(|i| {
             let mut k = |m, key| i.consume_key(m, key);
             (
                 k(Modifiers::NONE, Key::Escape),
@@ -120,6 +124,7 @@ impl SearchDialog {
                 on_buttons && k(Modifiers::NONE, Key::ArrowRight),
                 k(Modifiers::COMMAND, Key::Enter),
                 k(Modifiers::NONE, Key::Enter),
+                k(Modifiers::NONE, Key::F3),
             )
         });
         if esc {
@@ -157,6 +162,9 @@ impl SearchDialog {
             if left {
                 self.button = Some(step(b, 2));
             }
+        }
+        if f3 {
+            return self.peek();
         }
         if enter {
             return match self.button {
@@ -402,6 +410,17 @@ impl SearchDialog {
         })
     }
 
+    fn peek(&self) -> Option<SearchOutcome> {
+        let s = self.search.as_ref()?;
+        let h = s.hits.get(self.selected)?;
+        Some(SearchOutcome::Peek {
+            path: h.path.clone(),
+            found: h.line.as_ref().map(|l| (l.number.saturating_sub(1) as usize, l.text[l.mark.clone()].to_string())),
+            root: s.root.clone(),
+            results: s.hits.iter().filter(|h| !h.is_dir).map(|h| h.path.clone()).collect(),
+        })
+    }
+
     fn feed(&self) -> Option<SearchOutcome> {
         let s = self.search.as_ref()?;
         if s.hits.is_empty() {
@@ -472,6 +491,17 @@ mod tests {
             }
             _ => panic!("Ctrl+Enter shows all in the pane"),
         }
+        // F3 shows the selected one beside the search, which stays open; N/P
+        // in that window go through the results.
+        let mut d = open();
+        match frame(&mut d, vec![key(Key::ArrowDown, Modifiers::NONE), key(Key::F3, Modifiers::NONE)]) {
+            Some(SearchOutcome::Peek { path, found, root, results }) => {
+                assert_eq!(path, base.join("Pictures/holiday-2.jpg"));
+                assert_eq!((found, root, results.len()), (None, base.clone(), 2));
+            }
+            _ => panic!("F3 shows the selected result"),
+        }
+        assert!(d.search.is_some() && d.selected == 1, "the search goes on where it was");
         // Down past the last result reaches the buttons; Enter presses the focused one.
         let mut d = open();
         frame(&mut d, vec![key(Key::ArrowDown, Modifiers::NONE)]);

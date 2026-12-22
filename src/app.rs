@@ -180,6 +180,8 @@ pub struct App {
     pub(crate) detached: Vec<Detached>,
     /// How many have been detached, to tell their windows apart.
     pub(crate) detached_count: u64,
+    /// The window F3 in Find files shows files in, reused while it's open.
+    pub(crate) search_viewer: Option<egui::ViewportId>,
     /// Where the two panes were drawn last frame (the status note floats over it).
     pub(crate) panes_rect: Option<egui::Rect>,
     /// Drags out of the window into other apps (Wayland only; see `native_drag.rs`).
@@ -322,6 +324,7 @@ impl App {
             lister: None,
             detached: Vec::new(),
             detached_count: 0,
+            search_viewer: None,
             panes_rect: None,
             #[cfg(target_os = "linux")]
             native_drag: native_drag(cc),

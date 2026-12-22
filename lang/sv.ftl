@@ -1051,7 +1051,7 @@ search-everywhere = Överallt
 search-title = Sök filer
 search-hint = Ord i namnet, t.ex. semester jpg, eller "text" inuti filer
 search-help =
-    Alla ord måste finnas i namnet eller sökvägen, i valfri ordning. ↓ förbi sista träffen når knapparna.
+    Alla ord måste finnas i namnet eller sökvägen, i valfri ordning. ↓ förbi sista träffen når knapparna. F3 visar träffen i ett eget fönster medan du söker vidare.
     Filter:  *.pdf  >10mb  <1kb  @today  @week  @month  @2025  @2025-11  @folders  @files
     Inuti filer (även PDF och Office):  "exakt text"   -"utan detta"   /regex/   Skiftläget spelar roll bara med en versal.
 search-show-line = Visa raden

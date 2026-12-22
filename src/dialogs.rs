@@ -404,6 +404,8 @@ impl App {
                 use crate::search_ui::SearchOutcome;
                 match d.ui(ctx) {
                     None => {}
+                    // The dialog stays open, and the search goes on.
+                    Some(SearchOutcome::Peek { path, found, root, results }) => self.peek_found(&path, found, (root, results)),
                     Some(o) => {
                         self.last_search = d.text.clone();
                         close = true;
@@ -417,7 +419,7 @@ impl App {
                                 let r = self.panes[self.active].show_results(set);
                                 self.after_move(self.active, r);
                             }
-                            SearchOutcome::Close => {}
+                            SearchOutcome::Close | SearchOutcome::Peek { .. } => {}
                         }
                     }
                 }
