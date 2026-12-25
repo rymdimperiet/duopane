@@ -128,105 +128,71 @@ impl App {
     /// Which file a viewer in a window of its own goes on to: as in Duopane's
     /// window, but through the folder it was detached with, leaving the panes alone.
     pub(crate) fn detached_next(d: &mut crate::app::Detached, action: &crate::lister::ListerAction) -> Option<(PathBuf, crate::lister_load::Mode)> {
-        use crate::lister::ListerAction as A;
-        if *action == A::Next {
-            if let Some(p) = d.lister.playlist.as_mut() {
-                return p.next().and_then(|i| p.tracks.get(i).cloned()).map(|t| (t, crate::lister_load::Mode::Auto));
-            }
-        }
-        let l = &d.lister;
-        let step = |i: Option<usize>, dir: isize| i.and_then(|i| i.checked_add_signed(dir));
-        let path = match action {
-            A::Show(i) => l.strip.as_ref().and_then(|s| s.pictures.get(*i).cloned()),
-            A::Track(i) => l.playlist.as_ref().and_then(|p| p.tracks.get(*i).cloned()),
-            A::Next | A::Prev => {
-                let dir = if *action == A::Next { 1 } else { -1 };
-                match (&l.playlist, &d.folder) {
-                    // Music steps through the songs only.
-                    (Some(p), _) => step(Some(p.current), dir).and_then(|i| p.tracks.get(i).cloned()),
-                    (None, Some((_, files))) => step(files.iter().position(|f| *f == l.path), dir).and_then(|i| files.get(i).cloned()),
-                    (None, None) => None,
-                }
-            }
-            A::None | A::Close | A::Detach | A::CopyFile => None,
-        }?;
-        let hex = l.mode == crate::lister_load::Mode::Hex && matches!(action, A::Next | A::Prev);
-        Some((path, if hex { l.mode } else { crate::lister_load::Mode::Auto }))
+        let files = d.folder.as_ref().map_or(&[][..], |(_, f)| f.as_slice());
+        let at = files.iter().position(|f| *f == d.lister.path);
+        next_file(&mut d.lister, files, |_| true, at, action)
     }
 
-    /// A song picked in the viewer's playlist, or the next one when a song ends.
-    pub(crate) fn lister_play_track(&mut self, i: usize) {
-        let Some(path) = self.lister.as_ref().and_then(|l| l.playlist.as_ref()).and_then(|p| p.tracks.get(i).cloned()) else { return };
-        let pane = &mut self.panes[self.active];
-        if let Some(at) = pane.entries.iter().position(|e| e.path == path) {
-            pane.set_cursor(at);
-        }
-        let old = self.lister.take();
-        self.open_lister(&path, crate::lister_load::Mode::Auto, old);
-    }
-
-    /// A picture clicked in the viewer's strip.
-    pub(crate) fn lister_show_picture(&mut self, i: usize) {
-        let Some(path) = self.lister.as_ref().and_then(|l| l.strip.as_ref()).and_then(|s| s.pictures.get(i).cloned()) else { return };
-        let pane = &mut self.panes[self.active];
-        if let Some(at) = pane.entries.iter().position(|e| e.path == path) {
-            pane.set_cursor(at);
-        }
-        let old = self.lister.take();
-        self.open_lister(&path, crate::lister_load::Mode::Auto, old);
-    }
-
-    /// Lister N / P: view the next or previous file in the folder.
-    pub(crate) fn lister_step(&mut self, dir: isize) {
-        let mode = self.lister.as_ref().map(|l| l.mode).unwrap_or(crate::lister_load::Mode::Auto);
-        let mode = if mode == crate::lister_load::Mode::Hex { mode } else { crate::lister_load::Mode::Auto };
-        if self.on_stack() {
-            // The next (or previous) file on the stack, skipping folders.
-            let stack = &self.state.stack;
-            let mut i = self.stack_view.cursor as isize;
-            let path = loop {
-                i += dir;
-                if i < 0 || i >= stack.len() as isize {
-                    return;
-                }
-                let p = &stack[i as usize];
-                if self.stack_view.known(p).flatten().is_some_and(|e| !e.is_dir) {
-                    break p.clone();
-                }
-            };
-            self.stack_view.cursor = i as usize;
-            let mut l = crate::lister::Lister::open(&path, mode, self.settings.lister_wrap, self.settings.lister_plugins.clone());
-            l.show_map = self.settings.lister_map;
-            self.lister = Some(l);
-            return;
-        }
-        // Music steps through the songs only (past the cover pictures and such).
-        // N follows the play mode (shuffle, repeat), P goes back up the list.
-        if let Some(list) = self.lister.as_mut().and_then(|l| l.playlist.as_mut()) {
-            let i = if dir > 0 { list.next() } else { list.current.checked_sub(1) };
-            if let Some(i) = i {
-                self.lister_play_track(i);
-            }
-            return;
-        }
-        let pane = &mut self.panes[self.active];
-        let n = pane.entries.len() as isize;
-        let mut i = pane.cursor as isize;
-        loop {
-            i += dir;
-            if i < 0 || i >= n {
-                return;
-            }
-            if !pane.entries[i as usize].is_dir {
-                break;
+    /// The viewer in Duopane's window goes on to the next file (N/P), a picture
+    /// in its strip or a song in its list, through the active pane (or the
+    /// stack), whose cursor follows along.
+    pub(crate) fn lister_go(&mut self, action: &crate::lister::ListerAction) {
+        let stack = self.on_stack();
+        let (list, is_file, at): (Vec<PathBuf>, Vec<bool>, Option<usize>) = if stack {
+            let known = |p: &PathBuf| self.stack_view.known(p).flatten().is_some_and(|e| !e.is_dir);
+            (self.state.stack.clone(), self.state.stack.iter().map(known).collect(), Some(self.stack_view.cursor))
+        } else {
+            let pane = &self.panes[self.active];
+            (pane.entries.iter().map(|e| e.path.clone()).collect(), pane.entries.iter().map(|e| !e.is_dir).collect(), Some(pane.cursor))
+        };
+        let Some(l) = self.lister.as_mut() else { return };
+        let Some((path, mode)) = next_file(l, &list, |i| is_file[i], at, action) else { return };
+        if let Some(i) = list.iter().position(|p| *p == path) {
+            if stack {
+                self.stack_view.cursor = i;
+            } else {
+                self.panes[self.active].set_cursor(i);
             }
         }
-        pane.set_cursor(i as usize);
-        let virt = pane.entries[i as usize].path.clone();
-        let Some(path) = self.materialize(&virt) else { return };
+        // Inside an archive, the file is unpacked to be shown.
+        let Some(path) = (if stack { Some(path) } else { self.materialize(&path) }) else { return };
         let old = self.lister.take();
         self.open_lister(&path, mode, old);
     }
+}
+
+/// Which file a viewer goes on to for `action`, the same in Duopane's window
+/// and in one of its own: a picture from its strip, a song from its list (N
+/// follows the play mode, P goes back up the list, and both skip everything
+/// but songs), or the one before or after `at` in `list` that `is_file`.
+/// Hex view stays hex from file to file; anything picked shows as it is.
+fn next_file(l: &mut crate::lister::Lister, list: &[PathBuf], is_file: impl Fn(usize) -> bool, at: Option<usize>, action: &crate::lister::ListerAction) -> Option<(PathBuf, crate::lister_load::Mode)> {
+    use crate::lister::ListerAction as A;
+    let path = match action {
+        A::Show(i) => l.strip.as_ref().and_then(|s| s.pictures.get(*i).cloned()),
+        A::Track(i) => l.playlist.as_ref().and_then(|p| p.tracks.get(*i).cloned()),
+        A::Next | A::Prev => match l.playlist.as_mut() {
+            Some(p) => {
+                let i = if *action == A::Next { p.next() } else { p.current.checked_sub(1) };
+                i.and_then(|i| p.tracks.get(i).cloned())
+            }
+            None => {
+                let mut i = at?;
+                loop {
+                    i = if *action == A::Next { i + 1 } else { i.checked_sub(1)? };
+                    if i >= list.len() {
+                        break None;
+                    }
+                    if is_file(i) {
+                        break Some(list[i].clone());
+                    }
+                }
+            }
+        },
+        A::None | A::Close | A::Detach | A::CopyFile => None,
+    }?;
+    let hex = l.mode == crate::lister_load::Mode::Hex && matches!(action, A::Next | A::Prev);
+    Some((path, if hex { l.mode } else { crate::lister_load::Mode::Auto }))
 }
 
 #[cfg(test)]
@@ -259,5 +225,24 @@ mod tests {
         let mut d = viewer(2);
         d.folder = None;
         assert_eq!(next(&mut d, A::Next), None);
+    }
+
+    /// The viewer in Duopane's window goes through the pane's rows, past the
+    /// folders, from the cursor (on a folder, when F3 showed its tree), and
+    /// hex view stays hex.
+    #[test]
+    fn the_viewer_steps_past_folders() {
+        use crate::lister::{Lister, ListerAction as A};
+        use crate::lister_load::Mode;
+        let dir = PathBuf::from("/nowhere");
+        let rows: Vec<PathBuf> = ["Music", "a.txt", "Photos", "b.txt"].iter().map(|f| dir.join(f)).collect();
+        let is_file = |i: usize| i % 2 == 1;
+        let mut l = Lister::open(&rows[1], Mode::Hex, false, Vec::new());
+        l.mode = Mode::Hex;
+        assert_eq!(next_file(&mut l, &rows, is_file, Some(1), &A::Next), Some((rows[3].clone(), Mode::Hex)));
+        assert_eq!(next_file(&mut l, &rows, is_file, Some(3), &A::Next), None, "the last file");
+        assert_eq!(next_file(&mut l, &rows, is_file, Some(1), &A::Prev), None, "only a folder before it");
+        l.mode = Mode::Auto;
+        assert_eq!(next_file(&mut l, &rows, is_file, Some(2), &A::Prev), Some((rows[1].clone(), Mode::Auto)), "from a folder");
     }
 }

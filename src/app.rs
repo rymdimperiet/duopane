@@ -182,6 +182,9 @@ pub struct App {
     pub(crate) detached_count: u64,
     /// The window F3 in Find files shows files in, reused while it's open.
     pub(crate) search_viewer: Option<egui::ViewportId>,
+    /// DUOPANE_SCRIPT's steps (debug builds), see `script.rs`.
+    #[cfg(debug_assertions)]
+    script: Option<crate::script::Script>,
     /// Where the two panes were drawn last frame (the status note floats over it).
     pub(crate) panes_rect: Option<egui::Rect>,
     /// Drags out of the window into other apps (Wayland only; see `native_drag.rs`).
@@ -325,6 +328,8 @@ impl App {
             detached: Vec::new(),
             detached_count: 0,
             search_viewer: None,
+            #[cfg(debug_assertions)]
+            script: crate::script::Script::from_env(),
             panes_rect: None,
             #[cfg(target_os = "linux")]
             native_drag: native_drag(cc),
@@ -1086,10 +1091,7 @@ impl App {
         match action {
             crate::lister::ListerAction::None => {}
             crate::lister::ListerAction::Close => self.lister = None,
-            crate::lister::ListerAction::Next => self.lister_step(1),
-            crate::lister::ListerAction::Prev => self.lister_step(-1),
-            crate::lister::ListerAction::Show(i) => self.lister_show_picture(i),
-            crate::lister::ListerAction::Track(i) => self.lister_play_track(i),
+            crate::lister::ListerAction::Next | crate::lister::ListerAction::Prev | crate::lister::ListerAction::Show(_) | crate::lister::ListerAction::Track(_) => self.lister_go(&action),
             crate::lister::ListerAction::Detach => self.detach_lister(),
             crate::lister::ListerAction::CopyFile => {
                 if let Some(path) = self.lister.as_ref().map(|l| l.path.clone()) {
@@ -1205,6 +1207,13 @@ impl eframe::App for App {
     /// drag's own events are turned into them here, so egui sees the drag move
     /// over the panes and be dropped (or end elsewhere) as if it were its own.
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        #[cfg(debug_assertions)]
+        if let Some(script) = &mut self.script {
+            script.feed(ctx, raw);
+            if script.done() {
+                self.script = None;
+            }
+        }
         // DUOPANE_KEYS=1: print the keys as they arrive, to find out where one
         // goes missing (a desktop shortcut, the keyboard layout, egui).
         if std::env::var_os("DUOPANE_KEYS").is_some() {

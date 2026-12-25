@@ -45,6 +45,7 @@
 //! - `native_drag.rs` – drag and drop with other apps on Wayland
 //! - `theme.rs`    – colours, fonts and sizes
 //! - `schemes.rs`  – colour schemes as files (`themes/`, and your own)
+//! - `script.rs`   – DUOPANE_SCRIPT (debug builds): keys and screenshots for seeing a change work
 //! - `icons.rs`    – file-type icons (a few Nerd Font icons in assets/icons.ttf)
 //! - `update.rs`   – asks GitHub once a day whether a newer version is out
 //! - `zoxide.rs`   – Go to mixes in zoxide's folders; visits can be added to zoxide
@@ -99,6 +100,8 @@ mod rename;
 mod search;
 mod search_ui;
 mod schemes;
+#[cfg(debug_assertions)]
+mod script;
 mod settings;
 mod smb;
 mod shared_file;

@@ -11,12 +11,45 @@ cargo run --release                          # run (optionally: -- <left> [right
 cargo test                                   # all tests, headless (no window needed)
 cargo clippy --all-targets -- -D warnings    # CI fails on any clippy warning
 sh install.sh                                # cargo install + desktop entry and icon
+sh tools/drive.sh "<steps>" [folders]        # see a change in the real app (below)
 sh packaging/build-appimage.sh               # AppImage into target/appimage/
 ```
 
 Building needs the ALSA headers (`alsa-lib` on Arch, `libasound2-dev` on Debian).
 Don't run `cargo fmt` over the whole tree: the code uses longer lines than
 rustfmt's default and a blanket reformat touches hundreds of places.
+
+CI runs clippy for Linux, Windows and macOS; check all three
+(`--target x86_64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, `aarch64-apple-darwin`).
+
+## Seeing a change work
+
+`tools/drive.sh` runs a debug build in a fresh home of its own, presses keys
+and saves screenshots, then prints their paths to read:
+
+```sh
+DRIVE_SETUP='mkdir -p files/Notes && echo hi > files/Notes/a.txt' \
+DUOPANE_SHOTS=<scratch dir> sh tools/drive.sh \
+  'size 1100x700; ctrl+f; type notes; wait 1500; shot search; esc; down; f3; wait 800; shot viewer; quit'
+```
+
+The steps (keys as in the settings file, `type`, `hold shift+alt`, `click X Y`,
+`wait ms`, `shot name`, `quit`) are listed in `src/script.rs`. They go into
+Duopane's own input, never the desktop's: don't use `xdotool`/`ydotool`, which
+would type into the user's real windows. Only the main window can be
+captured, not a detached viewer. Use it for UI changes before calling them done.
+
+## Adding a feature
+
+1. A command: an entry in `commands::builtin()` (name, default keys, what it
+   does), its title `cmd-<name>` in `lang/en.ftl`; it's then in the palette and rebindable.
+2. Every text in both `lang/en.ftl` and `lang/sv.ftl` (Swedish writes keys as
+   "Shift+", not "Skift+"); the i18n test fails on a missing or unused line.
+3. What it does goes in the `actions/` file for its topic; drawing in `ui/` or `dialogs/`.
+4. A test: headless egui frames for keys and mouse (see `search_ui.rs`,
+   `ui/tests.rs`), and a regression test for any new way files could be lost.
+5. The README's section for it (and the module map in `main.rs` for a new file).
+6. `cargo test`, clippy on all three targets, and `tools/drive.sh` for anything visible.
 
 ## Where things are
 
